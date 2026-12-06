@@ -45,7 +45,7 @@ jobs:
           test "$RELEASE_TAG" = "v$version"
       # SHA-pinned (= v1.0.4): exchanges the workflow OIDC token for a
       # short-lived crates.io publish token.
-      - uses: rust-lang/crates-io-auth-action@bbd81622f20ce9e2dd9622e3218b975523e45bbe
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9
         id: auth
       - name: Publish (skip when the version is already on crates.io)
         env:
