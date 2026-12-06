@@ -32,7 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Run real install/update matrix in containers
         # Workflow inputs flow through env (never interpolated into the
         # shell) — the script and the CLI both validate their values.
@@ -47,7 +47,7 @@ jobs:
     timeout-minutes: 25
     continue-on-error: true # upstream installers may not ship musl builds
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - run: RUN_MUSL=1 MATRIX=smoke docker/run-matrix.sh
 
   macos-real:
@@ -55,7 +55,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v5
@@ -89,7 +89,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v5
