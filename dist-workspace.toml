@@ -24,3 +24,7 @@ install-updater = false
 install-path = "CARGO_HOME"
 # The archive format to use for non-windows builds (defaults .tar.xz)
 unix-archive = ".tar.gz"
+
+# dist 0.32 defaults to macos-14, retired by GitHub in November 2026.
+[dist.github-custom-runners]
+aarch64-apple-darwin = "macos-15"
