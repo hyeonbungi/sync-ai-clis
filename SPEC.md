@@ -10,8 +10,9 @@
 | 라이선스 | **MIT** |
 | GitHub 오너 | 개인 **hyeonbungi** (`github.com/hyeonbungi/sync-ai-clis`) |
 | 저작자 | 김현우 <tech@indiedrive.co.kr> |
-| 배포 채널 | GitHub Releases · Homebrew tap · npm · crates.io |
+| 배포 채널 | GitHub Releases · Homebrew tap · npm · crates.io · WinGet · Scoop · ghcr |
 | 작성일 | 2026-06-10 |
+| 유지보수 반영 | 2026-12-07, v0.5.0 |
 
 ---
 
@@ -75,18 +76,18 @@
 
 ## 4. 대상 도구 × OS 매트릭스 (리서치 결과)
 
-5개 도구 모두 3개 OS에서 설치·업데이트 가능함을 웹 리서치로 확인(2026-06 기준, 출처는 **9. 참고자료**).
+5개 도구의 공식 설치 경로와 업데이트 명령을 기준으로 구성한 지원표다. 2026-12-07 유지보수에서 Kiro 3.x 경로와 Homebrew 채널, Codex WinGet 채널을 반영했다. 실제 검증 범위와 결과는 각 CI 실행에서 확인한다(문서 끝 참고자료).
 
 | 도구 | bin | mac | win | linux | 공식 설치기 (미설치 시) | self-update | 패키지매니저 |
 |------|-----|:---:|:---:|:---:|------|------|------|
 | Claude Code | `claude` | ✅ | ✅ | ✅ | `install.sh` / `install.ps1` | `claude update` (백그라운드 자동) | brew `claude-code` · winget `Anthropic.ClaudeCode` · npm `@anthropic-ai/claude-code` |
-| Codex (OpenAI) | `codex` | ✅ | ✅ | ✅ | `chatgpt.com/codex/install.sh`/`.ps1` | `codex update`(mac/linux) · Win native는 guarded `install.ps1` 재실행 | npm `@openai/codex` · brew cask `codex`(mac만) |
+| Codex (OpenAI) | `codex` | ✅ | ✅ | ✅ | `chatgpt.com/codex/install.sh`/`.ps1` | `codex update`(mac/linux) · Win native는 guarded `install.ps1` 재실행 | npm `@openai/codex` · brew cask `codex`(mac만) · winget `OpenAI.Codex` |
 | Gemini (Google) | `gemini` | ✅ | ✅ | ✅ | npm `@google/gemini-cli` | (없음 — npm/brew 재설치) | brew `gemini-cli`(mac/linux) · npm |
-| Kiro (AWS) | `kiro-cli` | ✅ | ✅ | ✅ | `cli.kiro.dev/install` / `install.ps1` (Win은 **Win11**) | `kiro-cli update` (+백그라운드 자동) | **❌ 없음** |
+| Kiro (AWS) | `kiro-cli` | ✅ | ✅ | ✅ | `cli.kiro.dev/install` / `install.ps1` (Win은 **Win11**) | `kiro-cli update` (+백그라운드 자동) | brew cask `kiro-cli`(mac만) |
 | Antigravity (Google) | `agy` | ✅ | ✅ | ✅ | `antigravity.google/cli/install.sh`/`.ps1` | `agy update` | **❌ 없음** |
 
 ### ⭐ 핵심 설계 인사이트
-**Homebrew/npm은 보편적이지 않다.** Kiro·Antigravity는 둘 다 없고, Codex cask는 mac 전용이다. 반면 **각 도구의 공식 네이티브 설치기 + self-update는 3 OS를 전부 커버**한다.
+**도구마다 제공하는 설치 채널이 다르다.** Kiro와 Codex의 Homebrew cask는 macOS용이며, Antigravity에는 확인된 Homebrew/npm 채널이 없다. Gemini는 npm 설치를 사용하고, 나머지 도구는 공식 네이티브 설치기를 기본으로 사용한다.
 
 → 따라서 크로스플랫폼 **기본 경로는 "공식 설치기 / self-update"** 로 잡고, Homebrew/npm은 **"이미 그걸로 깔린 경우 그 경로로 업데이트(중복 설치 방지)"** 하는 보조로 둔다. 이것이 원본 스크립트(Codex/Gemini를 brew에 의존)와의 가장 큰 차이다.
 
@@ -111,8 +112,8 @@
 ```
 
 - **CommandRunner 추상화 (trait)**: 엔진은 명령을 *문자열로 구성*만 하고 실행은 Runner에 위임. 실제(Real)/테스트(Mock)/dry-run(DryRun) 3종 구현. 덕분에 시스템을 안 건드리고 "OS·설치상태별로 올바른 명령을 고르는지" 단위 테스트 가능 + **`--dry-run`이 공짜로** 따라온다.
-- **OS 감지**: `std::env::consts::OS`(macos/windows/linux) + arch. Kiro용 **Windows 버전 판별(Win11 여부)**, Linux **glibc 버전**(Kiro musl 변형 선택) 추가.
-- **설치 출처 감지(InstallSource)**: 바이너리 경로/매니저 조회(`brew list`·`npm ls -g`·경로 prefix)로 brew·npm·native·**winget·scoop** 중 무엇으로 깔렸는지 판별 → 같은 경로로 업데이트. (Windows: winget→`winget upgrade <id>` / scoop→`scoop update <pkg>` 감지)
+- **OS 감지**: `std::env::consts::OS`(macos/windows/linux) + arch. Kiro용 **Windows 빌드 판별(22000 이상)**과 Linux **libc 정보**를 수집한다. Kiro의 glibc/musl 설치 파일 선택은 공식 설치기에 맡긴다.
+- **설치 출처 감지(InstallSource)**: PATH에서 찾은 실행파일과 심링크 대상 경로를 기준으로 brew·npm·native·**winget·scoop** 출처를 판별한다. 지원이 확인된 채널은 같은 패키지매니저로 업데이트하고, 미확인 채널은 사유를 표시해 SKIP한다. 현재 Scoop 경로는 분류할 수 있지만 관리 대상 도구의 Scoop 업데이트 명령은 등록하지 않았다.
 - **graceful unsupported**: 지원 안 되는 조합(예: Win10의 Kiro)은 명확한 사유와 함께 SKIP.
 
 ### 5.2 ToolSpec 데이터 모델 (스케치 — 구현 시 확정)
@@ -125,11 +126,13 @@ struct ToolSpec {
     install_dir: fn(&OsInfo) -> Option<PathBuf>, // PATH 미반영 대비 절대경로 재확인 (예: ~/.local/bin)
     self_updates: bool,          // 백그라운드 자동 업데이트 여부 (Claude/Kiro)
     // OS별 설치 계획 (선호 순서대로). 미지원 OS는 None/Unsupported
-    install:  fn(&OsInfo) -> Support<InstallPlan>,
+    install:  fn(&OsInfo) -> Support<Vec<Command>>,
     // OS + 설치출처별 업데이트 계획
     update:   fn(&OsInfo, InstallSource) -> Support<Vec<Command>>,
     // 예외 훅: Codex "깨졌으면 reinstall" 등 (대부분 None)
-    on_broken: Option<fn(&OsInfo) -> Vec<Command>>,
+    on_broken: Option<fn(&OsInfo, InstallSource) -> Vec<Command>>,
+    latest_source: fn(&OsInfo) -> LatestSource,
+    install_script: fn(&OsInfo) -> Option<&'static str>,
 }
 
 enum Support<T> { Supported(T), Unsupported(&'static str /* 사유 */) }
@@ -192,7 +195,7 @@ sync-ai-clis --no-install    # 업데이트만, 설치 권유 안 함
 sync-ai-clis --only claude,gemini      # 일부만
 sync-ai-clis --except kiro              # 일부 제외
 sync-ai-clis --dry-run       # 실행할 명령만 출력, 아무것도 실행 안 함
-sync-ai-clis list            # 알려진 도구 + 설치 여부 + 현재/최신 버전 표  (별칭: status)
+sync-ai-clis list            # 알려진 도구 + 설치 여부 + 현재 버전 표 (별칭: status)
 sync-ai-clis doctor          # 진단: 깨진 설치 + 중복 설치(여러 채널) + PATH 미반영 탐지, 변경 없음
 sync-ai-clis check           # 업데이트 가용성만 확인(읽기 전용), 종료코드로 신호 — CI·cron·프롬프트 배지용
 sync-ai-clis audit           # 원격 설치 스크립트 변경 감지(읽기 전용), --accept로 신뢰 기준 갱신
@@ -215,7 +218,7 @@ gemini = "brew"   # brew | npm
 codex  = "npm"
 ```
 - Windows config 경로는 `%APPDATA%\sync-ai-clis\config.toml` (또는 `dirs` 크레이트의 config_dir).
-- 플래그가 config보다 우선.
+- 플래그가 config보다 우선. 명시한 `--only`는 config의 `tools` 목록을 대체하며, `--except`는 선택된 목록에서 도구를 제외한다. 알 수 없는 설정 키는 exit 2로 처리한다.
 - `[channels]`는 설치된 도구의 **업데이트 계획**에만 적용한다. 미설치 도구의 설치 경로와 `doctor`의 현실 진단에는 적용하지 않는다. 알 수 없는 도구 id나 채널명은 config 오류(exit 2)로 처리한다.
 
 ### 6.3 출력 / exit code
@@ -224,38 +227,40 @@ codex  = "npm"
 - 업데이트 후 전·후 버전이 동일하면 `already current` 표기 (업데이트 명령은 대개 멱등)
 - `--json`: `[{id, display, installed, before, after, action, result, reason}]` — 표기 분기 없이 원시 값 유지 (dry-run이면 `after: null`)
 - exit: `0` 전부 정상 · `1` 하나라도 실패 · `2` 사용법 오류
+- `list` / `status`의 `--json`은 `[{id, display, installed, version}]`을 출력한다. 버전을 확인하지 못하면 `version: null`이며, 설치 여부는 PATH 탐지 결과다. 최신 릴리스 비교는 `check`가 담당한다.
 - `doctor`(v0.2.0): 읽기 전용 진단 — 같은 도구가 여러 채널(brew·npm·…)에 깔려 PATH 순서로 가려지는 **중복 설치**, `--version`이 죽는 **깨진 설치**, 설치돼 있지만 **PATH에 없는** 경우를 보고. 문제 발견 시 exit `1`, 깨끗하면 `0`(미설치는 문제 아님 — sync의 일). `--json` 지원: `[{id, display, status, locations: [{path, source, version}], advice}]`
-- `check`(v0.3.0): 읽기 전용 업데이트 가용성 점검 — 설치 버전과 채널별 latest(claude·codex·gemini는 npm 레지스트리 `npm view`, agy는 공식 매니페스트의 `version`)를 비교해 도구별 `current`/`update-available`/`unknown`/`not-installed`/`self-updating`을 보고. 변경 없음(설치/업데이트 실행 안 함). exit: `10` 하나라도 업데이트 있음 · `1` 결론 불가(프로브 실패) · `0` 전부 최신(미설치·self-updating은 중립). `--json`: `[{id, display, installed, current, latest, status, note}]`. kiro는 백그라운드 자동 업데이트라 `self-updating`으로 보고(설계 doc 0012). config `[channels]`는 check에 영향 없음(최신 릴리스 조회는 설치 채널과 무관).
-- `audit`(v0.4.0): 읽기 전용 설치 스크립트 변경 감지 — claude·codex·kiro·agy의 원격 설치 스크립트(`curl|bash`/`irm|iex`)를 fetch해 마지막으로 신뢰한 베이스라인과 비교하고, 변경 시 unified diff(`similar`)를 보여준다. `data_dir`에 스크립트 전문을 저장하며, `audit`(플래그 없음)은 절대 쓰지 않는다 — 모든 쓰기는 `audit --accept`(현재 스크립트를 새 베이스라인으로 확정)로만. 베이스라인이 없는 첫 실행은 `unregistered`로 보고. exit: `10` 하나라도 변경 · `1` fetch 실패(결론 불가) · `0` 변경 없음(미등록·미해당은 중립). `--json`: `[{id, display, status, url, diff}]`. gemini는 npm 경유라 `not-applicable`. §5.5 신뢰 모델의 네 번째 기둥(설계 doc 0013).
+- `check`(v0.3.0): 읽기 전용 업데이트 가용성 점검 — 설치 버전과 채널별 latest(claude·codex·gemini는 npm 레지스트리 `npm view`, agy는 공식 매니페스트의 `version`)를 비교해 도구별 `current`/`update-available`/`unknown`/`not-installed`/`self-updating`을 보고. 변경 없음(설치/업데이트 실행 안 함). exit: `10` 하나라도 업데이트 있음 · `1` 결론 불가(프로브 실패) · `0` 확인된 업데이트나 오류 없음(미설치·self-updating은 중립). `--json`: `[{id, display, installed, current, latest, status, note}]`. kiro는 설치 버전을 읽을 수 있을 때 `self-updating`으로 보고하며, 깨진 바이너리는 `unknown`이다. v0.5.0부터 SemVer 우선순위로 비교해 prerelease와 정식 버전을 구분하고 build metadata는 무시한다. config `[channels]`는 check에 영향 없음(최신 릴리스 조회는 설치 채널과 무관).
+- `audit`(v0.4.0): 읽기 전용 설치 스크립트 변경 감지 — claude·codex·kiro·agy의 원격 설치 스크립트를 fetch해 마지막으로 신뢰한 베이스라인과 비교하고, 변경 시 unified diff(`similar`)를 보여준다. `data_dir`에 앞뒤 공백·개행을 포함한 스크립트 전문을 저장하며, `audit`(플래그 없음)은 쓰지 않는다. 모든 쓰기는 `audit --accept`로만 수행하고, 빈 응답은 거부하며 임시 파일 작성 후 기존 기준 파일을 교체한다. 베이스라인이 없는 첫 실행은 `unregistered`, 다운로드나 기준 파일 읽기·저장 실패는 `unavailable`이다. exit: `10` 하나라도 변경 · `1` unavailable(결론 불가) · `0` 변경 없음(미등록·미해당은 중립). `--json`: `[{id, display, status, url, diff}]`. gemini는 npm 경유라 `not-applicable`. 다운로드는 HTTPS 및 HTTPS 리디렉션만 허용하고 연결 10초·전체 60초로 제한한다.
 
 ---
 
 ## 7. 도구별 상세 명세 (구현 레퍼런스)
 
-> 명령은 2026-06 리서치 기준.
+> 초기 2026-06 리서치를 바탕으로, 2026-12-07에 v0.5.0 구현과 공식 문서를 대조해 갱신했다. 아래 명령은 각 채널의 핵심 명령이며, 실제 래퍼와 인자는 `--dry-run`으로 확인할 수 있다.
 
 ### 7.1 Claude Code (`claude`)
 - **install** mac/linux: `curl -fsSL https://claude.ai/install.sh | bash` · win(PowerShell): `irm https://claude.ai/install.ps1 | iex`
-- **update** 기본: `claude update` (네이티브 self-update, 3 OS 동작). 설치출처별: brew→`brew upgrade claude-code` · npm→`npm i -g @anthropic-ai/claude-code@latest` · winget→`winget upgrade Anthropic.ClaudeCode` · scoop→`scoop update <pkg>`(존재 시)
+- **update** 기본: `claude update` (네이티브 self-update). 설치출처별: brew→`brew upgrade claude-code` · npm→`npm i -g @anthropic-ai/claude-code@latest` · winget→`winget upgrade --id Anthropic.ClaudeCode --exact`. Scoop 패키지는 확인되지 않아 해당 출처는 SKIP한다.
 - 비고: 네이티브는 백그라운드 자동 업데이트. `self_updates = true`
 
 ### 7.2 Codex (`codex`, OpenAI)
 - **install** mac/linux: `curl -fsSL https://chatgpt.com/codex/install.sh | sh` · win: `powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"` · npm: `npm i -g @openai/codex`(Node 22+) · brew cask(mac): `brew install --cask codex`
 - **update** 설치출처별: brew cask→`brew upgrade --cask codex` · npm→`npm i -g @openai/codex@latest` · native(mac/linux)→`codex update` (공식 self-update 서브커맨드, TD-003) · native(Windows)→`$env:CODEX_NON_INTERACTIVE=1; irm https://chatgpt.com/codex/install.ps1 | iex` 를 `Command::powershell_installer`로 실행(2026-07-02, TD-003 보완). Codex Windows updater가 내부적으로 `powershell -ExecutionPolicy Bypass -c ...`를 실행해 profile/PSModulePath 오염과 `Get-FileHash` 부재를 그대로 맞을 수 있으므로, sync-ai-clis가 같은 공식 installer URL을 직접 `-NoProfile` + `Get-FileHash` fallback 래퍼로 실행한다.
 - **설치 위치**: standalone 기본값은 mac/linux `~/.local/bin`(`CODEX_INSTALL_DIR`로 override 가능), Windows `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin`
-- **on_broken** (원본 계승): 동작 안 하면 reinstall — mac brew면 `brew reinstall --cask codex`, 그 외 네이티브 설치기 재실행
+- **winget**: Windows에서 `OpenAI.Codex` 출처를 감지하면 `winget upgrade --id OpenAI.Codex --exact`로 업데이트한다.
+- **on_broken**: 감지한 설치 채널로 복구한다. mac brew→`brew reinstall --cask codex` · npm→`npm install -g @openai/codex@latest` · Windows winget→`winget install --id OpenAI.Codex --exact --force` · native→공식 설치기 재실행. 미확인 채널에는 복구 명령을 만들지 않는다.
 - 주의: 비스코프 `codex` npm 패키지는 무관한 2012년 프로젝트 → 반드시 `@openai/codex`
 
 ### 7.3 Gemini (`gemini`, Google)
-- **install** npm: `npm i -g @google/gemini-cli`(Node 20+, 보편) · brew(mac/linux): `brew install gemini-cli`
+- **install** npm: `npm i -g @google/gemini-cli`(Node.js/npm 필요; 지원 버전은 공식 설치 문서 참고) · brew(mac/linux): `brew install gemini-cli`
 - **update** 설치출처별: brew→`brew upgrade gemini-cli` · npm→`npm i -g @google/gemini-cli@latest`
 - 비고: 네이티브 self-update 없음. npm/brew 재설치로 갱신. 기본 채널은 npm(보편), brew로 깔렸으면 brew. 고정 `install_dir` 없음(npm/brew prefix 의존).
 
 ### 7.4 Kiro (`kiro-cli`, AWS — 구 Amazon Q CLI)
 - **install** mac/linux: `curl -fsSL https://cli.kiro.dev/install | bash` · win(**Win11**, PowerShell/Windows Terminal): `irm https://cli.kiro.dev/install.ps1 | iex` · linux: glibc<2.34면 musl 변형
-- **update**: `kiro-cli update` (+ 백그라운드 자동, 종료 시 적용). `self_updates = true`
-- **설치 위치**: macOS `/Applications/Kiro CLI.app/Contents/MacOS`, linux `~/.local/bin`, Windows `C:\Program Files\Kiro-Cli`
-- **Homebrew/npm 없음**
+- **update**: native→`kiro-cli update` (`--non-interactive`를 붙이지 않음) · macOS Homebrew→`brew upgrade --cask kiro-cli`. `self_updates = true`. Windows의 시스템 전체 설치는 관리자 업데이트가 필요할 수 있으며 자동 권한 상승은 하지 않는다.
+- **설치 위치**: Kiro CLI 3.x standalone은 macOS/Linux `~/.local/bin`, 기본 Windows MSI는 사용자별 `%LOCALAPPDATA%\Kiro-Cli`. 이전 macOS 앱 번들 경로와 Windows `Program Files` 경로를 신규 설치의 기본값으로 사용하지 않는다.
+- **패키지매니저**: macOS Homebrew cask `kiro-cli`를 지원한다. npm/winget/Scoop 채널은 확인되지 않아 SKIP한다. Linux deb/rpm 설치의 전용 업데이트 경로는 아직 등록하지 않았다.
 - **제약**: Windows는 **Win11 필수** → Win10이면 `Unsupported("Kiro는 Windows 11 필요")`로 SKIP
 
 ### 7.5 Antigravity (`agy`, Google)
@@ -288,20 +293,20 @@ codex  = "npm"
 깨끗한 배포판 이미지에서 **실제 설치·업데이트**를 돌려 검증. 개발기(mac) Docker Desktop에서 로컬로도, CI에서도 동일.
   - 이미지: `ubuntu:22.04`·`ubuntu:24.04`·`debian:12`·`fedora`·`archlinux`·`alpine`(musl)·`rockylinux`
   - 아키텍처: amd64 + **arm64**(`docker buildx`/QEMU)
-  - 커버: 네이티브 설치기(`curl|bash`)·npm 경로·**Kiro AppImage/musl 분기**·**glibc 버전 감지**(≥2.34 vs musl) — Docker로 glibc 다른 이미지를 골라 그 분기를 정확히 테스트. 도구 자신의 **정적 musl 빌드**도 alpine에서 검증
+  - 커버: 선택한 도구의 공식 네이티브 설치기와 재실행 시 업데이트 경로. Kiro 3.x는 standalone이며 glibc/musl 변형은 공식 설치기가 선택한다. Alpine에서는 sync-ai-clis의 **정적 musl 빌드**도 실행하지만, 상위 도구의 musl 지원에 의존하므로 실험적 검사로 분리한다. npm 채널은 Node.js/npm을 준비한 macOS·Windows 실통합에서 다룬다.
   - 부작용 격리: 컨테이너 일회용이라 실제 설치를 마음껏 돌려도 호스트 오염 없음
-  - 패턴(개념): `docker run --rm -v "$BIN:/usr/local/bin/sync-ai-clis:ro" ubuntu:24.04 bash -c "sync-ai-clis --yes --only gemini && gemini --version"`
+  - 실행: `docker/run-matrix.sh`가 빌드 컨테이너와 일회용 배포판 컨테이너를 준비한다. `TOOLS=claude,codex,kiro,antigravity MATRIX=full docker/run-matrix.sh`로 네이티브 설치·업데이트 범위를 지정할 수 있다.
 
 ### 8.3 레이어 3 — macOS·Windows 통합: **CI 러너** (Docker 불가 영역)
 실제 OS가 필요 → GitHub Actions 러너.
-  - `macos-latest`(Apple Silicon `macos-14` 포함): brew·네이티브 경로
-  - `windows-latest`(실제 Windows VM): **winget·Scoop·네이티브 PowerShell 설치기** — winget은 컨테이너에 없고 데스크톱 Windows가 필요하므로 이 러너가 유일한 현실적 경로
+  - `macos-latest`: Codex Homebrew cask·Gemini npm과 나머지 도구의 네이티브 설치·업데이트 경로
+  - `windows-2025`(실제 Windows VM): Gemini npm 업데이트와 4개 도구의 네이티브 PowerShell 설치·업데이트를 실행한다. Kiro의 Windows 빌드 조건을 만족하는 러너에서 알려진 사용자별 설치 경로도 재검증한다. WinGet/Scoop의 명령 선택은 오프라인 테스트 범위이며, 이 실통합 작업이 해당 패키지매니저 설치를 실행한다고 주장하지 않는다.
   - 로컬 디버깅용 Windows VM(UTM/Parallels, Apple Silicon) 선택 가능
 
 ### 8.4 결정성 — 가짜 도구 픽스처 + 실제 스모크 분리
 실제 외부 설치기는 네트워크·계정·속도·flaky 이슈가 있다. 그래서:
   - **가짜 CLI 픽스처**: 더미 도구(`footool` + 스텁 설치기/업데이터)로 엔진 파이프라인(detect→install→update→verify→on_broken)을 **오프라인·결정적**으로 검증
-  - **실제 CLI 스모크**: 5종 실제 설치 후 `--version` 동작만 확인(전체 기능 아님). 네트워크 허용, 별도 잡(예: nightly), flaky 허용
+  - **실제 CLI 스모크**: 주간·수동 워크플로에서 설치와 업데이트 후 `--version`을 확인한다(로그인이나 전체 기능 검증은 아님). 네트워크·상위 설치기 실패는 해당 작업의 실패로 남기며, Alpine/musl 작업만 실험적 실패를 허용한다.
 
 ### 8.5 실행 격리 정책
 - **실제 설치/업데이트를 실행하는 테스트는 격리 환경에서만 한다**: 로컬은 Docker 컨테이너(8.2), CI는 GitHub Actions 러너(8.3).
@@ -346,6 +351,7 @@ GitHub Releases + Homebrew tap formula + npm wrapper + shell/PowerShell 설치�
 - **버전 번호 재사용 금지**: crates.io는 yank만 가능하고 같은 번호 재발행 불가, npm도 사실상 동일. 잘못 나간 릴리스는 번호를 올려서 고친다 (발행 *전* 태그 교체만 예외).
 - **릴리스 단위**: `Cargo.toml` version과 `CHANGELOG.md`의 `## X.Y.Z - YYYY-MM-DD` 섹션을 함께 올린다 — dist가 이 섹션을 릴리스 본문 초안으로 쓴다. 여기에 **`release-notes/vX.Y.Z.md`** — 영어·한국어로 쓴 사용자 친화 릴리스 노트(기술 changelog와 역할 분리) + 그 릴리스를 가장 잘 보여주는 **터미널 SVG**(`release-notes/assets/`, README 데모와 같은 스타일, 실제 출력에 충실) — 를 같이 만들고, 발행 후 GitHub Release 본문을 이 노트로 갱신한다. 공개 레포에 `vX.Y.Z` 태그 푸시가 곧 릴리스 트리거다.
 - **채널 자동화 현황 (v0.1.2부터 전자동)**: 태그 푸시 한 번으로 전 채널 발행 — GitHub Releases·brew formula(dist), crates.io(OIDC 신뢰 발행, **push:tags 트리거** — crates.io가 workflow_run을 보안상 거부), npm(OIDC 신뢰 발행, workflow_run 체인), Scoop 매니페스트(workflow_run 체인 자동 갱신), ghcr 컨테이너(workflow_run 체인). winget은 첫 버전 머지 후 자동(WinGet Releaser).
+- **v0.5.0 배포 전 검증**: dist의 `local-artifacts-jobs = ["./ci"]`로 3 OS CI 결과를 `host`의 직접 의존성으로 둔다. crates.io도 같은 CI를 선행 실행하고 태그와 Cargo 버전을 대조한다. 후속 배포는 같은 저장소의 성공한 릴리스 태그 push만 처리하며, 컨테이너 수동 배포도 지정 태그를 빌드한다. 의존성 보안 감사는 별도 주간·PR 워크플로에서 실행한다.
 
 ---
 
@@ -362,7 +368,7 @@ GitHub Releases + Homebrew tap formula + npm wrapper + shell/PowerShell 설치�
 - [ ] **Chocolatey**: winget/Scoop로 충분한지, choco도 추가할지(더 'apt식'·관리자 권한 → 후순위/선택)
 - [ ] **winget 자동화 PAT**: WinGet Releaser는 classic PAT(`public_repo` scope) 필요 → 레포 시크릿으로 설정. fine-grained PAT 미지원
 - [ ] **MSI 코드서명**: winget/MSI 배포 시 SmartScreen 경고 완화를 위한 서명 여부(초기엔 미서명으로 시작 가능)
-- [ ] **실제 CLI 스모크 빈도/위치**: 5종 실제 설치 스모크를 어디서(nightly?·on-demand?) 돌릴지 + 일부 CLI 설치의 네트워크/리전 의존성
+- [x] **실제 CLI 스모크 빈도/위치**: 주간 및 수동 실행하는 `integration.yml`에서 Linux 컨테이너와 macOS·Windows 러너를 사용한다. 네트워크·상위 설치기 가용성에 영향을 받으며, Alpine/musl은 실험적 검사다.
 - [x] **도구별 `install_dir` 확정**: 해소(2026-06-12, TD-003) — `agy`·`claude`=`~/.local/bin` 계열, `codex` standalone=mac/linux `~/.local/bin`·Windows `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin`, `kiro`=macOS/Linux `~/.local/bin`·Windows `%LOCALAPPDATA%\Kiro-Cli` (Kiro 3.x, 2026-12-07 MSI 확인). `gemini`는 npm/brew prefix 의존이라 고정 경로 없음.
 - [x] **출처 분류: brew formula의 동봉 node_modules 오분류** → **해소(v0.2.1)**: `classify_path`가 Cellar/Caskroom을 node_modules보다 먼저 검사 (원 발견 기록: `gemini-cli`처럼 npm 패키지를 libexec에 동봉하는 brew formula는 심링크를 끝까지 풀면 `…/Cellar/<formula>/…/node_modules/…`가 되어 npm 마커가 brew 마커를 이긴다 → 업데이트가 `brew upgrade` 대신 `npm i -g`로 가고(중복 설치 유발 — 아래 prefix 항목과 결합 시 실제 발생), doctor의 출처 라벨도 틀린다. 수정 방향: `/cellar/`·`/caskroom/`을 `node_modules`보다 **먼저** 검사(formula/cask 경로는 결정적), 일반 homebrew prefix 검사는 node_modules 뒤에 둬서 brew-node 경유 npm 글로벌은 계속 npm으로)
 - [x] **npm 채널의 prefix 고정** → **해소(v0.2.1)**: 엔진이 기존 바이너리의 소유 npm을 역추적(`owning_npm` — unix `<prefix>/lib/node_modules`↔`<prefix>/bin/npm`, win `<prefix>/node_modules`↔`npm.cmd`)해 절대경로로 실행. 미해석 시 종전대로 `npm` 폴백. dry-run은 재작성된 실제 명령을 표시(§5.5). (원 발견 2026-06-11: nvm 등 다중 node 환경에서 `npm i -g`가 다른 prefix에 새 사본을 만들어 sync가 중복을 유발 — doctor가 첫 실전에서 검출)
@@ -374,7 +380,7 @@ GitHub Releases + Homebrew tap formula + npm wrapper + shell/PowerShell 설치�
 - [x] **`doctor` 서브커맨드** → **채택(2026-06-11)**: §6.1·§6.3에 명세, v0.2.0 구현
 - [x] **`--check` 모드** → **채택·구현(v0.3.0)**: `check` 서브커맨드로 출하(설계 doc 0012). 읽기 전용 업데이트 가용성 점검, 종료코드 `10`(업데이트 있음)/`1`(결론 불가)/`0`(최신). 커버리지 A+agy — claude·codex·gemini는 npm 레지스트리, agy는 공식 매니페스트, kiro는 self-updating. §6.1·§6.3에 명세. 프롬프트 배지는 cron→파일 패턴으로 충족(캐시 비구축).
 - [ ] **로컬 버전 이력 (+제한적 롤백)**: 실행마다 전·후 버전을 로컬 state(`history.jsonl`)에 기록 — "어제 뭐가 올라갔지?"에 즉답. 텔레메트리 아님(로컬 전용). 롤백은 버전 지정 설치가 가능한 채널(npm 등)만 (추천 3순위)
-- [x] **설치 스크립트 변경 감지** → **채택·구현(2026-06-17, 설계 doc 0013, v0.4.0)**: `audit` 읽기전용 서브커맨드. 원격 설치 스크립트(claude·codex·kiro·agy)를 fetch해 마지막으로 신뢰한 내용과 비교, 변경 시 unified diff(`similar`). 베이스라인은 명시적 `audit --accept`로만 갱신(첫 실행=`unregistered`, 읽기전용 일관), `data_dir`에 전문 저장. 종료코드 `10`(변경)/`1`(fetch 실패)/`0`(변경 없음). §6.1·§6.3에 명세. §5.5 신뢰 모델의 네 번째 기둥.
+- [x] **설치 스크립트 변경 감지** → **채택·구현(2026-06-17, 설계 doc 0013, v0.4.0)**: `audit` 읽기전용 서브커맨드. 원격 설치 스크립트(claude·codex·kiro·agy)를 fetch해 마지막으로 신뢰한 내용과 비교, 변경 시 unified diff(`similar`). 베이스라인은 명시적 `audit --accept`로만 갱신(첫 실행=`unregistered`), `data_dir`에 전문 저장. 종료코드 `10`(변경)/`1`(다운로드 또는 기준 파일 접근 실패)/`0`(변경 없음). v0.5.0에서 공백 보존·원자적 교체·빈 응답 거부를 보강했다. §6.1·§6.3에 명세.
 - [ ] **멀티 머신 상태 비교**: 머신별 `--json` 스냅샷 파일을 모아 어느 머신이 뒤처졌는지 표로 비교 — 동기화 서버 없이 파일 기반만
 - [ ] **레지스트리 확장 기준 명문화**: 새 AI CLI 추가 요건(공식 설치기 존재·HTTPS·라이선스)을 CONTRIBUTING에 명시해 커뮤니티 PR로 성장. 사용자 정의 ToolSpec(config 선언)은 §5.5 하드코딩 URL 원칙과 충돌 — 한다면 "업데이트 명령만 허용, 설치 URL 금지"로 제한 설계
 - [ ] **폴리시 묶음**: 셸 자동완성(clap_complete)·man page·`--json` 스키마 버저닝(1.0 계약 준비)·devcontainer feature(ghcr 이미지의 연장)
@@ -386,7 +392,7 @@ GitHub Releases + Homebrew tap formula + npm wrapper + shell/PowerShell 설치�
 - Claude Code 설치/업데이트: https://code.claude.com/docs/en/setup
 - Codex CLI: https://developers.openai.com/codex/cli · https://developers.openai.com/codex/cli/reference · https://www.npmjs.com/package/@openai/codex · https://github.com/openai/codex
 - Gemini CLI: https://geminicli.com/docs/get-started/installation/ · https://www.npmjs.com/package/@google/gemini-cli · https://github.com/google-gemini/gemini-cli
-- Kiro CLI: https://kiro.dev/docs/cli/installation/ · https://kiro.dev/docs/cli/reference/cli-commands/ · https://kiro.dev/blog/cli-2-0/ (Windows 지원)
+- Kiro CLI: [설치 및 3.x 이전](https://kiro.dev/docs/getting-started/installation/) · [CLI 명령](https://kiro.dev/docs/reference/cli-commands/) · [Homebrew cask](https://formulae.brew.sh/cask/kiro-cli)
 - Antigravity CLI: https://antigravity.google/docs/cli-install · https://antigravity.google/docs/cli-getting-started
 - 배포: `dist` (구 cargo-dist) — Rust CLI를 GitHub Releases/Homebrew/npm/shell installer/MSI로 배포
 - Windows 배포: WinGet Releaser 액션 https://github.com/marketplace/actions/winget-releaser · Komac https://github.com/russellbanks/Komac · Scoop https://github.com/ScoopInstaller/scoop · cargo-dist Scoop 이슈 #521 https://github.com/axodotdev/cargo-dist/issues/521

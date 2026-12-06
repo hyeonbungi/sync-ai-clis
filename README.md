@@ -40,7 +40,7 @@
 
 `sync-ai-clis` is a cross-platform (macOS · Windows · Linux) Rust CLI that reconciles your machine toward one state: every known AI CLI installed, working, and current. Installed tools get updated. Missing tools are installed after you consent. Then every tool is re-verified by actually running `--version`, which catches broken installs that `command -v` would miss.
 
-**Current status: released.** `list`, `doctor`, `check`, `audit`, `--dry-run`, and consent-based install/update all work, verified by offline regression tests plus real-channel runs on Linux containers, macOS, and Windows CI. [SPEC.md](./SPEC.md) holds the full design — confirmed decisions, architecture, the per-tool install/update matrix, and the test and release strategy. It is the single source of truth for this repository.
+**Current status: released.** `list`, `doctor`, `check`, `audit`, `--dry-run`, and consent-based install/update are implemented. Validation combines offline regression tests with real-channel runs on Linux containers, macOS, and Windows CI; see the workflow runs for results. [SPEC.md](./SPEC.md) holds the full design — confirmed decisions, architecture, the per-tool install/update matrix, and the test and release strategy. It is the single source of truth for this repository.
 
 ## At A Glance
 
@@ -50,7 +50,7 @@
 | Managed tools (v1) | `claude`, `codex`, `gemini`, `kiro-cli`, `agy` |
 | Platforms | macOS · Windows · Linux |
 | Stack | Rust (single binary) |
-| Status | Released — engine verified on all three OSes (offline regression tests + real-channel CI) |
+| Status | Released — regression and real-channel CI cover all three OSes |
 | Distribution | GitHub Releases · Homebrew tap · npm · crates.io · winget · Scoop · ghcr (Docker) |
 | Tests | offline regression tests + Docker distro matrix + 3-OS CI with real-channel runs |
 | License | [MIT](./LICENSE) |
@@ -150,7 +150,8 @@ For the reasoning behind it — decisions, architecture, the per-tool command ma
 
 ## Known Limitations
 
-- **Kiro on Windows**: needs Windows 11. Command selection is covered offline; full desktop install verification belongs in Windows CI or a disposable VM, not on a development machine.
+- **Kiro on Windows**: needs Windows 11. The default CLI 3.x MSI installs per user under `%LOCALAPPDATA%\Kiro-Cli`. Existing all-users installs can require administrator-managed updates. Windows CI exercises the native install/update path; Windows 10 rejection is covered offline.
+- **Linux distro packages**: dedicated apt/dnf/rpm update channels are not registered. Use the owning distro package manager for installations managed through those channels.
 - **Alpine/musl**: the sync-ai-clis binary runs on musl, but most upstream installers do not ship musl builds yet.
 - **Config `[channels]` overrides** apply to update planning only. Missing-tool installs and `doctor` diagnostics still use the real detected state.
 

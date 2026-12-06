@@ -20,6 +20,7 @@ All notable changes to `sync-ai-clis` are tracked here.
 - `audit` preserves exact script whitespace, reports unreadable baselines, rejects empty downloads, and replaces baselines atomically. Download probes use HTTPS-only redirects and bounded network waits.
 - `check` reports broken self-updating binaries as unknown. Check and audit summaries no longer claim success when a probe failed.
 - Unix installers only execute after a successful nonempty download; PowerShell installer errors stop execution.
+- Windows PowerShell installers prefer the native system `tar`, preventing Git Bash's GNU tar from misinterpreting drive-letter archive paths. WinGet's precise "no applicable update" status is treated as an already-current result.
 
 ### Maintenance
 

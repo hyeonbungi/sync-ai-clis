@@ -10,6 +10,8 @@ fn bin() -> Command {
     let sandbox = std::env::temp_dir().join(format!("sync-smoke-empty-{}", std::process::id()));
     // Windows known-folder APIs require the redirected directory to exist.
     std::fs::create_dir_all(&sandbox).unwrap();
+    std::fs::create_dir_all(sandbox.join("AppData").join("Roaming")).unwrap();
+    std::fs::create_dir_all(sandbox.join("AppData").join("Local")).unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_sync-ai-clis"));
     for name in [
         "HOME",

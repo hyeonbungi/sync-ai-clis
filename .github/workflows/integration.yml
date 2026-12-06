@@ -30,6 +30,7 @@ jobs:
   linux-docker:
     name: linux docker (${{ inputs.matrix || 'full' }})
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - name: Run real install/update matrix in containers
@@ -43,6 +44,7 @@ jobs:
   linux-musl:
     name: linux musl (experimental)
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     continue-on-error: true # upstream installers may not ship musl builds
     steps:
       - uses: actions/checkout@v5
@@ -51,6 +53,7 @@ jobs:
   macos-real:
     name: macos real channels (5 tools)
     runs-on: macos-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
@@ -97,8 +100,10 @@ jobs:
       - name: Real sync — native PowerShell installers and npm update
         shell: bash
         run: |
-          ./target/release/sync-ai-clis.exe --yes --json > result.json
+          sync_exit=0
+          ./target/release/sync-ai-clis.exe --yes --json > result.json || sync_exit=$?
           cat result.json
+          test "$sync_exit" -eq 0
           jq -e 'length == 5 and all(.[]; .result == "ok" and .after != null)' result.json
       - name: Refresh PATH and exercise updates for all five tools
         shell: pwsh

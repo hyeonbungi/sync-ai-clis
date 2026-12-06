@@ -63,10 +63,16 @@ impl Command {
     /// rely on `Get-FileHash`, but user environments can launch Windows
     /// PowerShell without the Utility module available. Keep the official
     /// installer URL untouched and provide only a local SHA256 fallback in the
-    /// same session before `irm ... | iex` runs.
+    /// same session before `irm ... | iex` runs. Prefer Windows system tools
+    /// in this child session so Git Bash's tar does not misread C: paths as
+    /// remote archive hosts.
     pub fn powershell_installer(script: &str) -> Command {
         let bootstrap = concat!(
             "$ErrorActionPreference='Stop'; ",
+            "$syncAiClisSystemDir=[Environment]::GetFolderPath('System'); ",
+            "if ($syncAiClisSystemDir -and [IO.File]::Exists([IO.Path]::Combine($syncAiClisSystemDir,'tar.exe'))) { ",
+            "$env:PATH=$syncAiClisSystemDir+';'+$env:PATH ",
+            "}; ",
             "if (-not (Get-Command Get-FileHash -ErrorAction SilentlyContinue)) { ",
             "function Get-FileHash { ",
             "param([Parameter(Mandatory=$true)][Alias('LiteralPath')][string]$Path,[string]$Algorithm='SHA256') ",
@@ -396,6 +402,43 @@ mod tests {
             "{script}"
         );
         assert!(script.ends_with("irm https://claude.ai/install.ps1 | iex"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn powershell_installer_prefers_windows_tar_over_inherited_path() {
+        let dir = std::env::temp_dir().join(format!("sync-shadow-tar-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("tar.cmd"), "@echo shadow-tar\r\n@exit /b 77\r\n").unwrap();
+        let path = std::env::join_paths(std::iter::once(dir.clone()).chain(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        )))
+        .unwrap();
+        let cmd = Command::powershell_installer(
+            "[Console]::Out.WriteLine((Get-Command tar -CommandType Application | Select-Object -First 1).Source); tar --version; exit $LASTEXITCODE",
+        );
+        let out = RealRunner::process(&cmd)
+            .env("PATH", path)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            stdout
+                .lines()
+                .next()
+                .unwrap()
+                .to_ascii_lowercase()
+                .replace('\\', "/")
+                .ends_with("/system32/tar.exe"),
+            "{stdout}"
+        );
+        assert!(!stdout.contains("shadow-tar"), "{stdout}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
