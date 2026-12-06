@@ -51,7 +51,7 @@ jobs:
           fi
           [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "unexpected version: $version" >&2; exit 2; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       - name: Ensure npm with trusted-publishing support (>= 11.5.1)
