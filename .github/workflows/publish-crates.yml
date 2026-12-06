@@ -34,7 +34,7 @@ jobs:
     timeout-minutes: 15
     steps:
       # push(tag) checks out the tag itself; dispatch checks out main.
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - name: Validate release tag
         if: github.event_name == 'push'
