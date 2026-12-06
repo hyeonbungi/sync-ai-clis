@@ -52,6 +52,10 @@ fn ps_installer(script: &str) -> String {
     sync_ai_clis::runner::Command::powershell_installer(script).to_string()
 }
 
+fn sh_installer(url: &str, interpreter: &str) -> String {
+    sync_ai_clis::runner::Command::shell_installer(url, interpreter).to_string()
+}
+
 #[test]
 fn registry_lists_five_tools_with_unique_ids() {
     let specs = registry();
@@ -70,7 +74,7 @@ fn claude_installs_via_official_installer_per_os() {
     let tool = spec("claude");
     assert_eq!(
         rendered((tool.install)(&macos())),
-        vec![r#"sh -c "curl -fsSL https://claude.ai/install.sh | bash""#]
+        vec![sh_installer("https://claude.ai/install.sh", "bash")]
     );
     assert_eq!(
         rendered((tool.install)(&windows(22631))),
@@ -90,7 +94,7 @@ fn claude_updates_through_the_detected_source() {
     );
     assert_eq!(
         rendered((tool.update)(&windows(22631), InstallSource::Winget)),
-        vec!["winget upgrade Anthropic.ClaudeCode"]
+        vec!["winget upgrade --id Anthropic.ClaudeCode --exact"]
     );
     // SPEC §7.1: scoop package not confirmed — explicit skip, not a guess.
     assert!(
@@ -106,7 +110,7 @@ fn codex_missing_on_linux_installs_via_native_installer() {
     // SPEC §8.1 example: (os=linux, tool=codex, 미설치, --yes) → native installer.
     assert_eq!(
         rendered((spec("codex").install)(&linux_glibc(2, 39))),
-        vec![r#"sh -c "curl -fsSL https://chatgpt.com/codex/install.sh | sh""#]
+        vec![sh_installer("https://chatgpt.com/codex/install.sh", "sh")]
     );
 }
 
@@ -147,7 +151,49 @@ fn codex_on_broken_reinstalls_per_source() {
     );
     assert_eq!(
         render(on_broken(&linux_glibc(2, 39), InstallSource::Native)),
-        vec![r#"sh -c "curl -fsSL https://chatgpt.com/codex/install.sh | sh""#]
+        vec![sh_installer("https://chatgpt.com/codex/install.sh", "sh")]
+    );
+    assert_eq!(
+        render(on_broken(&windows(22631), InstallSource::Npm)),
+        vec!["npm install -g @openai/codex@latest"]
+    );
+    assert_eq!(
+        render(on_broken(&windows(22631), InstallSource::Winget)),
+        vec!["winget install --id OpenAI.Codex --exact --force"]
+    );
+    assert!(on_broken(&linux_glibc(2, 39), InstallSource::Brew).is_empty());
+}
+
+#[test]
+fn codex_updates_official_winget_package_on_windows() {
+    let tool = spec("codex");
+    assert_eq!(
+        rendered((tool.update)(&windows(22631), InstallSource::Winget)),
+        vec!["winget upgrade --id OpenAI.Codex --exact"]
+    );
+    assert!(
+        (tool.update)(&macos(), InstallSource::Winget)
+            .unsupported_reason()
+            .is_some()
+    );
+}
+
+#[test]
+fn platform_specific_package_managers_skip_unsupported_oses() {
+    assert!(
+        (spec("claude").update)(&windows(22631), InstallSource::Brew)
+            .unsupported_reason()
+            .is_some()
+    );
+    assert!(
+        (spec("claude").update)(&macos(), InstallSource::Winget)
+            .unsupported_reason()
+            .is_some()
+    );
+    assert!(
+        (spec("kiro").update)(&linux_glibc(2, 39), InstallSource::Brew)
+            .unsupported_reason()
+            .is_some()
     );
 }
 
@@ -213,20 +259,19 @@ fn kiro_installs_on_unix_and_self_updates() {
     let tool = spec("kiro");
     assert_eq!(
         rendered((tool.install)(&macos())),
-        vec![r#"sh -c "curl -fsSL https://cli.kiro.dev/install | bash""#]
+        vec![sh_installer("https://cli.kiro.dev/install", "bash")]
     );
     assert_eq!(
         rendered((tool.install)(&linux_glibc(2, 31))),
-        vec![r#"sh -c "curl -fsSL https://cli.kiro.dev/install | bash""#]
+        vec![sh_installer("https://cli.kiro.dev/install", "bash")]
     );
     assert_eq!(
         rendered((tool.update)(&linux_glibc(2, 39), InstallSource::Native)),
-        vec!["kiro-cli update --non-interactive"]
+        vec!["kiro-cli update"]
     );
-    assert!(
-        (tool.update)(&macos(), InstallSource::Brew)
-            .unsupported_reason()
-            .is_some()
+    assert_eq!(
+        rendered((tool.update)(&macos(), InstallSource::Brew)),
+        vec!["brew upgrade --cask kiro-cli"]
     );
     assert!(tool.self_updates);
 }
@@ -236,7 +281,10 @@ fn antigravity_uses_official_installer_and_agy_update() {
     let tool = spec("antigravity");
     assert_eq!(
         rendered((tool.install)(&linux_glibc(2, 39))),
-        vec![r#"sh -c "curl -fsSL https://antigravity.google/cli/install.sh | bash""#]
+        vec![sh_installer(
+            "https://antigravity.google/cli/install.sh",
+            "bash"
+        )]
     );
     assert_eq!(
         rendered((tool.install)(&windows(22631))),
@@ -270,7 +318,7 @@ fn claude_linux_install_and_source_updates() {
     let tool = spec("claude");
     assert_eq!(
         rendered((tool.install)(&linux_glibc(2, 39))),
-        vec![r#"sh -c "curl -fsSL https://claude.ai/install.sh | bash""#]
+        vec![sh_installer("https://claude.ai/install.sh", "bash")]
     );
     assert_eq!(
         rendered((tool.update)(&linux_glibc(2, 39), InstallSource::Npm)),
@@ -328,7 +376,7 @@ fn kiro_installed_on_windows11_self_updates() {
             &windows(22631),
             InstallSource::Native
         )),
-        vec!["kiro-cli update --non-interactive"]
+        vec!["kiro-cli update"]
     );
 }
 
@@ -372,8 +420,7 @@ fn kiro_knows_confirmed_install_dirs_for_path_recheck() {
     let tool = spec("kiro");
     let mac_dir = (tool.install_dir)(&macos()).expect("kiro mac install dir is known");
     assert!(
-        mac_dir.ends_with("Kiro CLI.app/Contents/MacOS")
-            || mac_dir.ends_with(r"Kiro CLI.app\Contents\MacOS"),
+        mac_dir.ends_with(".local/bin") || mac_dir.ends_with(r".local\bin"),
         "dir was: {}",
         mac_dir.display()
     );
@@ -390,6 +437,11 @@ fn kiro_knows_confirmed_install_dirs_for_path_recheck() {
     assert!(
         win_dir.ends_with("Kiro-Cli") || win_dir.ends_with(r"Kiro-Cli"),
         "dir was: {}",
+        win_dir.display()
+    );
+    assert!(
+        !win_dir.to_string_lossy().contains("Program Files"),
+        "the official default MSI is per-user: {}",
         win_dir.display()
     );
 }

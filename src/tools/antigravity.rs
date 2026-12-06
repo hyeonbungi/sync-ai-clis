@@ -43,7 +43,7 @@ fn install_dir(os: &OsInfo) -> Option<PathBuf> {
 
 fn install(os: &OsInfo) -> Support<Vec<Command>> {
     Support::Supported(vec![match os.os {
-        Os::MacOs | Os::Linux => Command::sh(&format!("curl -fsSL {INSTALL_SH_URL} | bash")),
+        Os::MacOs | Os::Linux => Command::shell_installer(INSTALL_SH_URL, "bash"),
         Os::Windows => Command::powershell_installer(&format!("irm {INSTALL_PS1_URL} | iex")),
     }])
 }
@@ -72,7 +72,21 @@ fn latest_source(os: &OsInfo) -> LatestSource {
     };
     let url = format!("{MANIFEST_BASE}/manifests/{platform}.json");
     LatestSource::Probe {
-        command: Command::new("curl", &["-fsSL", &url]),
+        command: Command::new(
+            "curl",
+            &[
+                "--proto",
+                "=https",
+                "--proto-redir",
+                "=https",
+                "--connect-timeout",
+                "10",
+                "--max-time",
+                "60",
+                "-fsSL",
+                &url,
+            ],
+        ),
         extract: Extract::JsonKey("version"),
     }
 }

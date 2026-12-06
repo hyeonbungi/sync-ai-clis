@@ -2,6 +2,32 @@
 
 All notable changes to `sync-ai-clis` are tracked here.
 
+## 0.5.0 - 2026-12-07
+
+### Changed
+
+- Failed update commands now return failure even if the old binary still works. Fresh installs must pass `--version` on PATH or at the known install location. Missing package managers produce an actionable skip.
+- Explicit `--only` replaces the configured tool list. Unknown configuration keys are rejected instead of silently ignored.
+- Kiro 3.x uses `kiro-cli update`, the standalone macOS install directory, and the per-user Windows MSI directory. Homebrew cask updates are supported on macOS.
+- Versions use SemVer precedence, including prereleases and build metadata; two-part versions normalize to a zero patch.
+
+### Fixed
+
+- `list` and its `status` alias honor `--json`. Prompts and streamed installer logs stay on stderr in JSON mode.
+- Windows npm `.cmd` shims are found and attributed to their owning npm prefix. Unix PATH lookup skips non-executable files, and unrelated paths containing "homebrew" no longer select Homebrew.
+- Broken Codex installations recover through their detected package channel. The official `OpenAI.Codex` WinGet package is supported.
+- `doctor` detects known-directory duplicates even when another installation is already on PATH. Windows build detection supports localized OS version output.
+- `audit` preserves exact script whitespace, reports unreadable baselines, rejects empty downloads, and replaces baselines atomically. Download probes use HTTPS-only redirects and bounded network waits.
+- `check` reports broken self-updating binaries as unknown. Check and audit summaries no longer claim success when a probe failed.
+- Unix installers only execute after a successful nonempty download; PowerShell installer errors stop execution.
+
+### Maintenance
+
+- Refreshed locked dependencies and added weekly RustSec audits and grouped Dependabot updates.
+- Added offline regression coverage and isolated CLI test environments from developer configurations and installed tools.
+- Release hosting and crates.io publication require the three-OS validation suite. Follow-up publishers only accept successful release-tag pushes from this repository, validate release versions, and build containers from the selected tag.
+- Updated real-channel CI to exercise Kiro's supported Windows installation and all five tools' macOS/Windows update paths.
+
 ## 0.4.3 - 2026-07-02
 
 ### Fixed

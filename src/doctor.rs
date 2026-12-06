@@ -56,11 +56,18 @@ pub fn diagnose(
     path_var: &OsStr,
     probe: &mut dyn CommandRunner,
 ) -> Diagnosis {
-    let hits = dedup_by_target(source::find_all_in_path_env(tool.bin, path_var));
+    let mut hits = source::find_all_in_path_env(tool.bin, path_var);
 
     if hits.is_empty() {
         return diagnose_off_path(tool, os, probe);
     }
+
+    // A native install outside PATH can coexist with a package-managed
+    // copy on PATH. It is still a duplicate worth surfacing.
+    if let Some(bin) = known_install(tool, os) {
+        hits.push(bin);
+    }
+    let hits = dedup_by_target(hits);
 
     let locations: Vec<Location> = hits
         .into_iter()
@@ -94,11 +101,7 @@ pub fn diagnose(
 /// Nothing on PATH: the binary may still sit in the tool's known install
 /// dir (same recheck the engine does after a fresh install, SPEC §5.5).
 fn diagnose_off_path(tool: &ToolSpec, os: &OsInfo, probe: &mut dyn CommandRunner) -> Diagnosis {
-    let off_path_bin = (tool.install_dir)(os)
-        .map(|dir| dir.join(tool.bin))
-        .filter(|bin| bin.is_file());
-
-    match off_path_bin {
+    match known_install(tool, os) {
         Some(bin) => {
             let dir = bin.parent().map(Path::to_path_buf).unwrap_or_default();
             let location = probe_location(tool, bin, probe);
@@ -123,11 +126,25 @@ fn diagnose_off_path(tool: &ToolSpec, os: &OsInfo, probe: &mut dyn CommandRunner
     }
 }
 
+fn known_install(tool: &ToolSpec, os: &OsInfo) -> Option<PathBuf> {
+    let dir = (tool.install_dir)(os)?;
+    let path_var = std::env::join_paths([dir]).ok()?;
+    source::find_in_path_env(tool.bin, &path_var)
+}
+
 fn probe_location(tool: &ToolSpec, path: PathBuf, probe: &mut dyn CommandRunner) -> Location {
     let source = source::detect_from_path(&path);
     let program = path.to_string_lossy();
     let version = match probe.capture(&Command::new(&program, tool.version_args)) {
-        Ok(cap) if cap.success => Some(cap.stdout.lines().next().unwrap_or("").to_string()),
+        Ok(cap) if cap.success && !cap.stdout.trim().is_empty() => Some(
+            cap.stdout
+                .trim()
+                .lines()
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_string(),
+        ),
         _ => None,
     };
     Location {
@@ -334,9 +351,20 @@ mod tests {
             std::fs::create_dir_all(&dir).unwrap();
             let bin = dir.join("footool");
             std::fs::write(&bin, "#!/bin/sh\n").unwrap();
+            make_executable(&bin);
             bins.push(bin);
         }
         (root, bins)
+    }
+
+    fn make_executable(bin: &Path) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        #[cfg(not(unix))]
+        let _ = bin;
     }
 
     fn path_var(dirs: &[PathBuf]) -> OsString {
@@ -355,7 +383,7 @@ mod tests {
         script_version(&mut probe, &bins[0], true, "footool 1.2.3");
 
         let d = diagnose(
-            &footool(),
+            &footool_without_install_dir(),
             &macos(),
             &path_var(&[root.join("bin")]),
             &mut probe,
@@ -378,7 +406,7 @@ mod tests {
         script_version(&mut probe, &bins[1], true, "footool 3.0.0");
 
         let d = diagnose(
-            &footool(),
+            &footool_without_install_dir(),
             &macos(),
             &path_var(&[root.join("bin"), root.join("lib/node_modules/footool/bin")]),
             &mut probe,
@@ -407,7 +435,7 @@ mod tests {
         script_version(&mut probe, &bins[0], true, "footool 1.0.0");
 
         let d = diagnose(
-            &footool(),
+            &footool_without_install_dir(),
             &macos(),
             &path_var(&[root.join("bin"), alias_dir]),
             &mut probe,
@@ -425,7 +453,7 @@ mod tests {
         script_version(&mut probe, &bins[0], false, "");
 
         let d = diagnose(
-            &footool(),
+            &footool_without_install_dir(),
             &macos(),
             &path_var(&[root.join("bin")]),
             &mut probe,
@@ -445,6 +473,7 @@ mod tests {
         std::fs::create_dir_all(&install_dir).unwrap();
         let bin = install_dir.join("footool");
         std::fs::write(&bin, "#!/bin/sh\n").unwrap();
+        make_executable(&bin);
         let mut probe = MockRunner::new();
         script_version(&mut probe, &bin, true, "footool 1.0.0");
 
@@ -463,6 +492,56 @@ mod tests {
 
         std::fs::remove_dir_all(&install_dir).ok();
         std::fs::remove_dir(&empty).ok();
+    }
+
+    #[test]
+    fn known_install_is_checked_even_when_another_copy_is_on_path() {
+        let (root, bins) = fake_bins("known-duplicate", &["bin", "native"]);
+        let tool = ToolSpec {
+            install_dir: |_| {
+                Some(
+                    std::env::temp_dir()
+                        .join(format!(
+                            "sync-doctor-known-duplicate-{}",
+                            std::process::id()
+                        ))
+                        .join("native"),
+                )
+            },
+            ..footool()
+        };
+        let mut probe = MockRunner::new();
+        script_version(&mut probe, &bins[0], true, "1.0.0");
+        script_version(&mut probe, &bins[1], true, "2.0.0");
+        let d = diagnose(&tool, &macos(), &path_var(&[root.join("bin")]), &mut probe);
+        assert_eq!(d.health, Health::Duplicates);
+        assert_eq!(
+            d.locations.iter().map(|l| &l.path).collect::<Vec<_>>(),
+            bins.iter().collect::<Vec<_>>()
+        );
+        assert!(d.advice.unwrap().contains("older copy"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn off_path_windows_executable_is_detected() {
+        let dir = std::env::temp_dir().join(format!("sync-doctor-exe-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bin = dir.join("footool.exe");
+        std::fs::write(&bin, "fixture").unwrap();
+        let tool = ToolSpec {
+            install_dir: |_| {
+                Some(std::env::temp_dir().join(format!("sync-doctor-exe-{}", std::process::id())))
+            },
+            ..footool()
+        };
+        let mut probe = MockRunner::new();
+        script_version(&mut probe, &bin, true, "1.0.0");
+        let d = diagnose(&tool, &macos(), OsStr::new(""), &mut probe);
+        assert_eq!(d.health, Health::NotOnPath);
+        assert_eq!(d.locations[0].path, bin);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -535,7 +614,7 @@ mod tests {
         script_version(&mut probe, &bins[1], true, "footool 3.0.0");
 
         let d = diagnose(
-            &footool(),
+            &footool_without_install_dir(),
             &macos(),
             &path_var(&[root.join("bin"), root.join("lib/node_modules/footool/bin")]),
             &mut probe,

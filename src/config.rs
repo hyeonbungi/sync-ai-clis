@@ -11,6 +11,7 @@ use crate::source::InstallSource;
 use crate::tools::ToolSpec;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Config {
     /// Tools to manage (default: every known tool).
     pub tools: Option<Vec<String>>,
@@ -126,6 +127,13 @@ codex = "npm"
     #[test]
     fn invalid_install_missing_value_is_an_error() {
         assert!(parse(r#"install_missing = "sometimes""#).is_err());
+    }
+
+    #[test]
+    fn misspelled_config_keys_are_errors_instead_of_silent_defaults() {
+        let err = parse("tool = [\"claude\"]").unwrap_err();
+        assert!(err.to_string().contains("unknown field"));
+        assert!(parse("install_mising = \"never\"").is_err());
     }
 
     #[test]

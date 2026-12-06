@@ -99,6 +99,9 @@ pub fn select_tools(
     };
     validate(only)?;
     validate(except)?;
+    // An explicit --only replaces the configured default selection.
+    // --except still narrows whichever selection is active.
+    let config_tools = config_tools.filter(|_| only.is_empty());
     if let Some(config_ids) = config_tools {
         validate(config_ids)?;
     }
@@ -257,6 +260,24 @@ mod tests {
             select_tools(crate::tools::registry(), &[], &except, Some(&config_tools)).unwrap();
         let ids: Vec<&str> = selected.iter().map(|t| t.id).collect();
         assert_eq!(ids, vec!["claude"]);
+    }
+
+    #[test]
+    fn explicit_only_overrides_configured_tools() {
+        let only = vec!["gemini".to_string(), "codex".to_string()];
+        let except = vec!["codex".to_string()];
+        let config_tools = vec!["claude".to_string()];
+        let selected = select_tools(
+            crate::tools::registry(),
+            &only,
+            &except,
+            Some(&config_tools),
+        )
+        .unwrap();
+        assert_eq!(
+            selected.iter().map(|t| t.id).collect::<Vec<_>>(),
+            ["gemini"]
+        );
     }
 
     #[test]

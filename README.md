@@ -40,7 +40,7 @@
 
 `sync-ai-clis` is a cross-platform (macOS · Windows · Linux) Rust CLI that reconciles your machine toward one state: every known AI CLI installed, working, and current. Installed tools get updated. Missing tools are installed after you consent. Then every tool is re-verified by actually running `--version`, which catches broken installs that `command -v` would miss.
 
-**Current status: released.** `list`, `doctor`, `check`, `audit`, `--dry-run`, and consent-based install/update all work, verified by 150 tests plus real-channel runs on Linux containers, macOS, and Windows CI. [SPEC.md](./SPEC.md) holds the full design — confirmed decisions, architecture, the per-tool install/update matrix, and the test and release strategy. It is the single source of truth for this repository.
+**Current status: released.** `list`, `doctor`, `check`, `audit`, `--dry-run`, and consent-based install/update all work, verified by offline regression tests plus real-channel runs on Linux containers, macOS, and Windows CI. [SPEC.md](./SPEC.md) holds the full design — confirmed decisions, architecture, the per-tool install/update matrix, and the test and release strategy. It is the single source of truth for this repository.
 
 ## At A Glance
 
@@ -50,9 +50,9 @@
 | Managed tools (v1) | `claude`, `codex`, `gemini`, `kiro-cli`, `agy` |
 | Platforms | macOS · Windows · Linux |
 | Stack | Rust (single binary) |
-| Status | Released — engine verified on all three OSes (150 offline tests + real-channel CI) |
+| Status | Released — engine verified on all three OSes (offline regression tests + real-channel CI) |
 | Distribution | GitHub Releases · Homebrew tap · npm · crates.io · winget · Scoop · ghcr (Docker) |
-| Tests | 150 offline tests + Docker distro matrix + 3-OS CI with real-channel runs |
+| Tests | offline regression tests + Docker distro matrix + 3-OS CI with real-channel runs |
 | License | [MIT](./LICENSE) |
 | Author | [hyeonbungi](https://github.com/hyeonbungi) |
 
@@ -112,6 +112,10 @@ sync-ai-clis --json          # machine-readable summary
 
 Exit codes: `0` all OK · `1` any failure · `2` usage error (`check` and `audit` add `10` = an update is available / a script changed). Configuration lives in `~/.config/sync-ai-clis/config.toml`, and flags win over config.
 
+On Windows, configuration lives in `%APPDATA%\sync-ai-clis\config.toml`. An explicit `--only` replaces the configured tool list; `--except` then removes tools. Unknown configuration keys are rejected to catch typos before a sync runs.
+
+`list --json` (also `status --json`) returns an array of `{id, display, installed, version}`. All JSON modes reserve stdout for JSON and send prompts and installer output to stderr. Failed updates return exit `1` even when the previous binary still works; a fresh install must pass `--version` through PATH or its known install directory to count as successful.
+
 ## Trust Model
 
 This tool runs remote official installers (`curl | bash`, `irm | iex`) and package-manager commands, so its security rules are spelled out rather than left implicit ([SPEC.md](./SPEC.md) §5.5):
@@ -135,7 +139,7 @@ This tool runs remote official installers (`curl | bash`, `irm | iex`) and packa
 ## Development
 
 ```bash
-cargo test                 # 150 offline tests — no network, no system changes
+cargo test                 # offline regression tests — no network, no system changes
 cargo fmt --check && cargo clippy --all-targets -- -D warnings
 cargo run -- list          # read-only: detect tools and show versions
 cargo run -- --dry-run     # show exactly what a sync would run, execute nothing
@@ -155,7 +159,8 @@ For the reasoning behind it — decisions, architecture, the per-tool command ma
 - Contribution guide: [CONTRIBUTING.md](./CONTRIBUTING.md)
 - Security policy and trust model: [SECURITY.md](./SECURITY.md)
 - Change log: [CHANGELOG.md](./CHANGELOG.md)
-- CI: 3-OS tests on every push, weekly real-channel integration
+- CI: 3-OS regression tests, release checks before publishing, weekly real-channel integration and RustSec dependency audits
+- Dependency updates: weekly Dependabot checks for Rust crates and GitHub Actions
 
 ## Origin
 

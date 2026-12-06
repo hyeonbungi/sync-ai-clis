@@ -20,7 +20,12 @@ permissions:
 
 jobs:
   update:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       startsWith(github.event.workflow_run.head_branch, 'v'))
     runs-on: ubuntu-latest
     steps:
       - name: Resolve version
@@ -34,9 +39,7 @@ jobs:
           else
             version="${RUN_BRANCH#v}"
           fi
-          case "$version" in
-            *[!0-9.]*|"") echo "unexpected version: $version" >&2; exit 2 ;;
-          esac
+          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "unexpected version: $version" >&2; exit 2; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Update bucket manifest (skip when already current)
         env:
@@ -45,7 +48,7 @@ jobs:
         run: |
           url="https://github.com/hyeonbungi/sync-ai-clis/releases/download/v${VERSION}/sync-ai-clis-x86_64-pc-windows-msvc.zip"
           hash=$(curl -sSfL "${url}.sha256" | awk '{print $1}')
-          [ -n "$hash" ] || { echo "missing sha256 for v$VERSION" >&2; exit 1; }
+          [[ "$hash" =~ ^[a-fA-F0-9]{64}$ ]] || { echo "invalid sha256 for v$VERSION" >&2; exit 1; }
 
           current=$(gh api repos/hyeonbungi/scoop-bucket/contents/bucket/sync-ai-clis.json -q .content | base64 -d)
           if [ "$(echo "$current" | jq -r .version)" = "$VERSION" ]; then

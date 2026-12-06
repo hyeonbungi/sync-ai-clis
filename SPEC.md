@@ -82,7 +82,7 @@
 | Claude Code | `claude` | ✅ | ✅ | ✅ | `install.sh` / `install.ps1` | `claude update` (백그라운드 자동) | brew `claude-code` · winget `Anthropic.ClaudeCode` · npm `@anthropic-ai/claude-code` |
 | Codex (OpenAI) | `codex` | ✅ | ✅ | ✅ | `chatgpt.com/codex/install.sh`/`.ps1` | `codex update`(mac/linux) · Win native는 guarded `install.ps1` 재실행 | npm `@openai/codex` · brew cask `codex`(mac만) |
 | Gemini (Google) | `gemini` | ✅ | ✅ | ✅ | npm `@google/gemini-cli` | (없음 — npm/brew 재설치) | brew `gemini-cli`(mac/linux) · npm |
-| Kiro (AWS) | `kiro-cli` | ✅ | ✅ | ✅ | `cli.kiro.dev/install` / `install.ps1` (Win은 **Win11**) | `kiro-cli update --non-interactive` (+백그라운드 자동) | **❌ 없음** |
+| Kiro (AWS) | `kiro-cli` | ✅ | ✅ | ✅ | `cli.kiro.dev/install` / `install.ps1` (Win은 **Win11**) | `kiro-cli update` (+백그라운드 자동) | **❌ 없음** |
 | Antigravity (Google) | `agy` | ✅ | ✅ | ✅ | `antigravity.google/cli/install.sh`/`.ps1` | `agy update` | **❌ 없음** |
 
 ### ⭐ 핵심 설계 인사이트
@@ -143,7 +143,7 @@ enum Support<T> { Supported(T), Unsupported(&'static str /* 사유 */) }
    - 미설치 → `install(os)` 계획. 단 대화형이면 `(y/N)` 동의, `--yes`면 자동, `--no-install`이면 SKIP
    - Unsupported → SKIP(사유 출력)
 3. **run**: CommandRunner로 실행 (continue-on-error)
-4. **verify**: 다시 `--version`이 실제로 도는지 확인. 깨졌고 `on_broken` 있으면 복구 시도
+4. **verify**: 다시 `--version`이 실제로 도는지 확인. 깨졌고 `on_broken` 있으면 복구 시도. 업데이트 명령이 실패하면 기존 바이너리가 실행되더라도 FAIL이며, 설치 후 알려진 경로에서도 검증되지 않으면 FAIL이다.
 5. **record**: 전·후 버전 + 결과(OK/FAIL/SKIP)
 
 전체 끝나면 요약 표 + exit code(전부 OK면 0, 하나라도 FAIL이면 1).
@@ -174,7 +174,7 @@ tests/
 
 원본 bash가 (암묵적으로) 처리하던 실패 모드 + OSS로서의 신뢰 모델. 엔진이 반드시 다룰 것:
 
-- **설치 직후 PATH 미반영**: 첫 설치 시 새 바이너리가 현재 프로세스 PATH에 아직 없는 위치(`~/.local/bin`·`%LOCALAPPDATA%\agy\bin` 등)에 깔려, 직후 verify가 **설치 성공에도 실패**할 수 있음. → 각 ToolSpec에 **알려진 설치 경로(`install_dir`)** 를 두고 PATH 조회 실패 시 그 절대경로로 재확인. 그래도 없으면 "셸 재시작 후 재실행" 안내(FAIL 처리 아님). (원본 `hash -r`의 Rust판)
+- **설치 직후 PATH 미반영**: 첫 설치 시 새 바이너리가 현재 프로세스 PATH에 아직 없는 위치(`~/.local/bin`·`%LOCALAPPDATA%\agy\bin` 등)에 깔릴 수 있다. 각 ToolSpec의 **알려진 설치 경로(`install_dir`)** 에서 절대경로로 재확인한다. 여기서도 `--version`을 확인하지 못하면 FAIL과 셸 재시작 안내를 출력한다(v0.5.0). 검증되지 않은 설치를 성공으로 표시하지 않는다.
 - **전제조건(prerequisite) 감지**: npm 경로는 Node/npm, brew 경로는 brew 필요. 부재 시 암호 같은 실패 대신 `Unsupported("Node.js 필요")` 식 **명확한 SKIP**. (원본 `have brew` 가드 계승)
 - **보안/신뢰 모델**: 이 도구는 원격 설치 스크립트를 실행(`curl|bash`·`irm|iex`)한다. ① 설치/업데이트 URL은 **레지스트리에 하드코딩된 공식 HTTPS 상수만**(사용자·config가 임의 URL 주입 불가), ② 실행 전 동의(또는 `--yes`), ③ `--dry-run`이 **실제 실행될 명령을 그대로** 노출, ④ 미검증 소스 실행 거부. README에 신뢰 모델 명시(rustup·Homebrew 관례).
 - **Windows PowerShell 호출**: `irm…|iex` 류는 `powershell -NoProfile -ExecutionPolicy Bypass -Command "…"`로 감싸 실행(Windows PowerShell 5 vs `pwsh` 차이 고려). 원격 `install.ps1` 실행 세션에는 `Get-FileHash`가 없을 때만 .NET SHA256 기반 fallback 함수를 먼저 정의한다. fallback은 `-Path`와 `-LiteralPath` 호출을 모두 받아야 한다(Codex 공식 설치 스크립트는 `Get-FileHash -LiteralPath ...`로 archive를 검증한다). Claude Code·Codex 등 공식 설치 스크립트가 해시 검증에 `Get-FileHash`를 사용하므로, 사용자 PowerShell 환경에서 `Microsoft.PowerShell.Utility` 자동 로드가 깨져도 설치가 진행되게 하기 위함이다. 설치 URL은 여전히 레지스트리의 공식 HTTPS 상수만 사용한다.
@@ -253,7 +253,7 @@ codex  = "npm"
 
 ### 7.4 Kiro (`kiro-cli`, AWS — 구 Amazon Q CLI)
 - **install** mac/linux: `curl -fsSL https://cli.kiro.dev/install | bash` · win(**Win11**, PowerShell/Windows Terminal): `irm https://cli.kiro.dev/install.ps1 | iex` · linux: glibc<2.34면 musl 변형
-- **update**: `kiro-cli update --non-interactive` (+ 백그라운드 자동, 종료 시 적용). `self_updates = true`
+- **update**: `kiro-cli update` (+ 백그라운드 자동, 종료 시 적용). `self_updates = true`
 - **설치 위치**: macOS `/Applications/Kiro CLI.app/Contents/MacOS`, linux `~/.local/bin`, Windows `C:\Program Files\Kiro-Cli`
 - **Homebrew/npm 없음**
 - **제약**: Windows는 **Win11 필수** → Win10이면 `Unsupported("Kiro는 Windows 11 필요")`로 SKIP
@@ -353,7 +353,7 @@ GitHub Releases + Homebrew tap formula + npm wrapper + shell/PowerShell 설치�
 ## 11. 열린 질문 / TODO (구현 중 해소)
 
 - [x] **Codex 네이티브 업데이트**: 해소(2026-06-12, TD-003; 2026-07-02 보완) — mac/linux native는 `codex update` 공식 self-update 서브커맨드를 사용한다. Windows native는 Codex updater 내부 PowerShell 호출이 profile/PSModulePath 오염과 `Get-FileHash` 부재를 유발할 수 있어, sync-ai-clis가 같은 공식 `install.ps1`을 `CODEX_NON_INTERACTIVE=1` + `Command::powershell_installer` 래퍼로 직접 실행한다. standalone 설치기 재실행은 install/on_broken recovery 경로에도 유지된다.
-- [x] **Kiro Windows 정확 명령**: 해소(2026-06-12, TD-003) — Win11 PowerShell 설치 `irm https://cli.kiro.dev/install.ps1 | iex`, 업데이트 `kiro-cli update --non-interactive`.
+- [x] **Kiro Windows 정확 명령**: 해소(2026-06-12, TD-003) — Win11 PowerShell 설치 `irm https://cli.kiro.dev/install.ps1 | iex`, 업데이트 `kiro-cli update`.
 - [ ] **짧은 별칭 커맨드**: `sync-ai-clis`가 길다면 `saic` 같은 짧은 별칭 바이너리도 제공할지
 - [ ] **자기 자신 포함(self-include)**: 이 도구도 자기 레지스트리에 넣어 brew/npm/cargo로 self-update 할지 (nice-to-have)
 - [ ] **공개 문서 언어**: README·CONTRIBUTING·코드 주석은 **영문 기본**(글로벌 OSS) 가정. 변경 원하면 조정
@@ -363,7 +363,7 @@ GitHub Releases + Homebrew tap formula + npm wrapper + shell/PowerShell 설치�
 - [ ] **winget 자동화 PAT**: WinGet Releaser는 classic PAT(`public_repo` scope) 필요 → 레포 시크릿으로 설정. fine-grained PAT 미지원
 - [ ] **MSI 코드서명**: winget/MSI 배포 시 SmartScreen 경고 완화를 위한 서명 여부(초기엔 미서명으로 시작 가능)
 - [ ] **실제 CLI 스모크 빈도/위치**: 5종 실제 설치 스모크를 어디서(nightly?·on-demand?) 돌릴지 + 일부 CLI 설치의 네트워크/리전 의존성
-- [x] **도구별 `install_dir` 확정**: 해소(2026-06-12, TD-003) — `agy`·`claude`=`~/.local/bin` 계열, `codex` standalone=mac/linux `~/.local/bin`·Windows `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin`, `kiro`=macOS app bundle `Contents/MacOS`·linux `~/.local/bin`·Windows `C:\Program Files\Kiro-Cli`. `gemini`는 npm/brew prefix 의존이라 고정 경로 없음.
+- [x] **도구별 `install_dir` 확정**: 해소(2026-06-12, TD-003) — `agy`·`claude`=`~/.local/bin` 계열, `codex` standalone=mac/linux `~/.local/bin`·Windows `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin`, `kiro`=macOS/Linux `~/.local/bin`·Windows `%LOCALAPPDATA%\Kiro-Cli` (Kiro 3.x, 2026-12-07 MSI 확인). `gemini`는 npm/brew prefix 의존이라 고정 경로 없음.
 - [x] **출처 분류: brew formula의 동봉 node_modules 오분류** → **해소(v0.2.1)**: `classify_path`가 Cellar/Caskroom을 node_modules보다 먼저 검사 (원 발견 기록: `gemini-cli`처럼 npm 패키지를 libexec에 동봉하는 brew formula는 심링크를 끝까지 풀면 `…/Cellar/<formula>/…/node_modules/…`가 되어 npm 마커가 brew 마커를 이긴다 → 업데이트가 `brew upgrade` 대신 `npm i -g`로 가고(중복 설치 유발 — 아래 prefix 항목과 결합 시 실제 발생), doctor의 출처 라벨도 틀린다. 수정 방향: `/cellar/`·`/caskroom/`을 `node_modules`보다 **먼저** 검사(formula/cask 경로는 결정적), 일반 homebrew prefix 검사는 node_modules 뒤에 둬서 brew-node 경유 npm 글로벌은 계속 npm으로)
 - [x] **npm 채널의 prefix 고정** → **해소(v0.2.1)**: 엔진이 기존 바이너리의 소유 npm을 역추적(`owning_npm` — unix `<prefix>/lib/node_modules`↔`<prefix>/bin/npm`, win `<prefix>/node_modules`↔`npm.cmd`)해 절대경로로 실행. 미해석 시 종전대로 `npm` 폴백. dry-run은 재작성된 실제 명령을 표시(§5.5). (원 발견 2026-06-11: nvm 등 다중 node 환경에서 `npm i -g`가 다른 prefix에 새 사본을 만들어 sync가 중복을 유발 — doctor가 첫 실전에서 검출)
 

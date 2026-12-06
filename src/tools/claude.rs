@@ -36,25 +36,27 @@ fn install_dir(_os: &OsInfo) -> Option<PathBuf> {
 
 fn install(os: &OsInfo) -> Support<Vec<Command>> {
     Support::Supported(vec![match os.os {
-        Os::MacOs | Os::Linux => Command::sh(&format!("curl -fsSL {INSTALL_SH_URL} | bash")),
+        Os::MacOs | Os::Linux => Command::shell_installer(INSTALL_SH_URL, "bash"),
         Os::Windows => Command::powershell_installer(&format!("irm {INSTALL_PS1_URL} | iex")),
     }])
 }
 
-fn update(_os: &OsInfo, source: InstallSource) -> Support<Vec<Command>> {
+fn update(os: &OsInfo, source: InstallSource) -> Support<Vec<Command>> {
     match source {
         InstallSource::Native => Support::Supported(vec![Command::new("claude", &["update"])]),
-        InstallSource::Brew => {
+        InstallSource::Brew if os.os != Os::Windows => {
             Support::Supported(vec![Command::new("brew", &["upgrade", "claude-code"])])
         }
+        InstallSource::Brew => Support::Unsupported("brew is not available on Windows"),
         InstallSource::Npm => Support::Supported(vec![Command::new(
             "npm",
             &["install", "-g", "@anthropic-ai/claude-code@latest"],
         )]),
-        InstallSource::Winget => Support::Supported(vec![Command::new(
+        InstallSource::Winget if os.os == Os::Windows => Support::Supported(vec![Command::new(
             "winget",
-            &["upgrade", "Anthropic.ClaudeCode"],
+            &["upgrade", "--id", "Anthropic.ClaudeCode", "--exact"],
         )]),
+        InstallSource::Winget => Support::Unsupported("winget is only available on Windows"),
         InstallSource::Scoop => {
             Support::Unsupported("no confirmed Scoop package for Claude Code (SPEC §7.1)")
         }

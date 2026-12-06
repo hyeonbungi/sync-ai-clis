@@ -49,7 +49,7 @@ fn install_dir(os: &OsInfo) -> Option<PathBuf> {
 
 fn install(os: &OsInfo) -> Support<Vec<Command>> {
     Support::Supported(vec![match os.os {
-        Os::MacOs | Os::Linux => Command::sh(&format!("curl -fsSL {INSTALL_SH_URL} | sh")),
+        Os::MacOs | Os::Linux => Command::shell_installer(INSTALL_SH_URL, "sh"),
         Os::Windows => Command::powershell_installer(&format!("irm {INSTALL_PS1_URL} | iex")),
     }])
 }
@@ -72,8 +72,13 @@ fn update(os: &OsInfo, source: InstallSource) -> Support<Vec<Command>> {
             "npm",
             &["install", "-g", "@openai/codex@latest"],
         )]),
-        InstallSource::Winget | InstallSource::Scoop => {
-            Support::Unsupported("Codex is not distributed via winget/Scoop (SPEC §7.2)")
+        InstallSource::Winget if os.os == Os::Windows => Support::Supported(vec![Command::new(
+            "winget",
+            &["upgrade", "--id", "OpenAI.Codex", "--exact"],
+        )]),
+        InstallSource::Winget => Support::Unsupported("winget is only available on Windows"),
+        InstallSource::Scoop => {
+            Support::Unsupported("no confirmed Scoop package for Codex (SPEC §7.2)")
         }
     }
 }
@@ -91,7 +96,16 @@ fn on_broken(os: &OsInfo, source: InstallSource) -> Vec<Command> {
         InstallSource::Brew if os.os == Os::MacOs => {
             vec![Command::new("brew", &["reinstall", "--cask", "codex"])]
         }
-        _ => install(os).supported().unwrap_or_default(),
+        InstallSource::Npm => vec![Command::new(
+            "npm",
+            &["install", "-g", "@openai/codex@latest"],
+        )],
+        InstallSource::Winget if os.os == Os::Windows => vec![Command::new(
+            "winget",
+            &["install", "--id", "OpenAI.Codex", "--exact", "--force"],
+        )],
+        InstallSource::Native => install(os).supported().unwrap_or_default(),
+        _ => Vec::new(),
     }
 }
 

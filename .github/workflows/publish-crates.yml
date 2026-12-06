@@ -26,12 +26,23 @@ permissions:
   contents: read
 
 jobs:
+  verify:
+    uses: ./.github/workflows/ci.yml
   publish:
+    needs: verify
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       # push(tag) checks out the tag itself; dispatch checks out main.
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
+      - name: Validate release tag
+        if: github.event_name == 'push'
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+          test "$RELEASE_TAG" = "v$version"
       # SHA-pinned (= v1.0.4): exchanges the workflow OIDC token for a
       # short-lived crates.io publish token.
       - uses: rust-lang/crates-io-auth-action@bbd81622f20ce9e2dd9622e3218b975523e45bbe
@@ -43,13 +54,13 @@ jobs:
         run: |
           version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
           if [ "$DRY_RUN" = "true" ]; then
-            cargo publish --dry-run
+            cargo publish --locked --dry-run
             echo "dry-run OK (token minted, package verified, nothing published)"
             exit 0
           fi
-          published=$(curl -s -A sync-ai-clis-release https://crates.io/api/v1/crates/sync-ai-clis | jq -r .crate.max_version)
+          published=$(curl -fsS --retry 3 -A sync-ai-clis-release https://crates.io/api/v1/crates/sync-ai-clis | jq -r .crate.max_version)
           if [ "$published" = "$version" ]; then
             echo "crates.io already at $version — skipping"
             exit 0
           fi
-          cargo publish
+          cargo publish --locked

@@ -124,7 +124,9 @@ impl Engine<'_> {
     /// its first line as the version string.
     fn capture_version(&mut self, cmd: &Command) -> Option<String> {
         match self.probe.capture(cmd) {
-            Ok(cap) if cap.success => Some(first_line(&cap.stdout)),
+            Ok(cap) if cap.success && !cap.stdout.trim().is_empty() => {
+                Some(first_line(&cap.stdout))
+            }
             _ => None,
         }
     }
@@ -139,6 +141,24 @@ impl Engine<'_> {
             }
         }
         Ok(())
+    }
+
+    fn missing_prerequisite(&self, cmds: &[Command]) -> Option<String> {
+        cmds.iter().find_map(|cmd| {
+            let advice = match cmd.program.as_str() {
+                "npm" => "install Node.js and npm, then retry",
+                "brew" => "install Homebrew, then retry",
+                "winget" => "install Windows App Installer (winget), then retry",
+                "scoop" => "install Scoop, then retry",
+                _ => return None,
+            };
+            (self.find_bin)(&cmd.program).is_none().then(|| {
+                format!(
+                    "required package manager `{}` not found on PATH; {advice}",
+                    cmd.program
+                )
+            })
+        })
     }
 
     fn sync_installed(&mut self, tool: &ToolSpec, path: &std::path::Path) -> ToolReport {
@@ -172,6 +192,11 @@ impl Engine<'_> {
                 return report;
             }
         };
+        if let Some(reason) = self.missing_prerequisite(&cmds) {
+            report.outcome = Outcome::Skip;
+            report.reason = Some(reason);
+            return report;
+        }
         report.commands = cmds.iter().map(|c| c.to_string()).collect();
 
         if self.dry_run {
@@ -183,16 +208,15 @@ impl Engine<'_> {
 
         let run_result = self.run_all(&cmds);
 
-        // Verification is the truth: an update command may exit nonzero when
-        // already current (original-script behavior).
+        // A working old binary cannot prove a failed update succeeded.
+        // Preserve its version for diagnosis, but surface command failures.
         if let Some(version) = self.capture_version(&version_cmd) {
             report.after = Some(version);
-            if run_result.is_err() {
-                report.reason = Some(
-                    "update command reported failure but the tool still works \
-                     (may already be current)"
-                        .to_string(),
-                );
+            if let Err(err) = run_result {
+                report.outcome = Outcome::Fail;
+                report.reason = Some(format!(
+                    "update failed; the existing tool still runs ({err})"
+                ));
             }
             return report;
         }
@@ -240,6 +264,12 @@ impl Engine<'_> {
                 return report;
             }
         };
+
+        if let Some(reason) = self.missing_prerequisite(&cmds) {
+            report.outcome = Outcome::Skip;
+            report.reason = Some(reason);
+            return report;
+        }
 
         let proceed = match self.install_policy {
             InstallPolicy::Always => true,
@@ -293,10 +323,10 @@ impl Engine<'_> {
             }
         }
 
-        // Installed but not verifiable in this session — advice, not FAIL
-        // (SPEC §5.5).
+        // Installer success alone is not evidence of a working install.
+        report.outcome = Outcome::Fail;
         report.reason = Some(format!(
-            "installed; restart your shell and run `{} --version` to verify (PATH not refreshed)",
+            "installer completed but verification failed; restart your shell and run `{} --version` to verify",
             tool.bin
         ));
         report
@@ -312,7 +342,7 @@ fn install_dir_candidates(os: &OsInfo, dir: &std::path::Path, bin: &str) -> Vec<
 }
 
 fn first_line(s: &str) -> String {
-    s.lines().next().unwrap_or("").trim().to_string()
+    s.trim().lines().next().unwrap_or("").trim().to_string()
 }
 
 #[cfg(test)]
@@ -622,17 +652,21 @@ mod tests {
     }
 
     #[test]
-    fn update_command_failure_with_working_tool_is_ok_with_note() {
-        // Original-script behavior: `brew upgrade` may exit nonzero when
-        // already current — verification is the truth.
+    fn update_command_failure_with_working_tool_still_fails() {
         let mut fx = Fixture::new();
         fx.exec.script_run("footool update", false);
         fx.probe.script_capture("footool --version", true, "1.0");
         fx.probe.script_capture("footool --version", true, "1.0");
         let report = fx.sync(&footool(), Some("/usr/local/bin/footool"));
 
-        assert_eq!(report.outcome, Outcome::Ok);
-        assert!(report.reason.expect("keeps a note").contains("still works"));
+        assert_eq!(report.outcome, Outcome::Fail);
+        assert_eq!(report.after.as_deref(), Some("1.0"));
+        assert!(
+            report
+                .reason
+                .expect("keeps a note")
+                .contains("update failed")
+        );
     }
 
     #[test]
@@ -784,8 +818,7 @@ mod tests {
     }
 
     #[test]
-    fn fresh_install_unverifiable_advises_restart_instead_of_failing() {
-        // SPEC §5.5: not verifiable in this session is advice, not FAIL.
+    fn fresh_install_unverifiable_fails_with_restart_advice() {
         let mut fx = Fixture::new();
         fx.install_policy = InstallPolicy::Always;
         fx.probe.script_capture("footool --version", false, "");
@@ -793,7 +826,7 @@ mod tests {
             .script_capture(&fixture_absolute_probe(), false, "");
         let report = fx.sync(&footool(), None);
 
-        assert_eq!(report.outcome, Outcome::Ok);
+        assert_eq!(report.outcome, Outcome::Fail);
         assert_eq!(report.after, None);
         assert!(report.reason.expect("advises").contains("restart"));
     }
@@ -807,6 +840,30 @@ mod tests {
 
         assert_eq!(report.outcome, Outcome::Fail);
         assert!(report.reason.expect("explains").contains("install"));
+    }
+
+    #[test]
+    fn empty_successful_version_output_does_not_verify_an_install() {
+        let mut fx = Fixture::new();
+        fx.install_policy = InstallPolicy::Always;
+        fx.probe.script_capture("footool --version", true, "  \n");
+        let report = fx.sync(&footool(), None);
+        assert_eq!(report.outcome, Outcome::Fail);
+        assert_eq!(report.after, None);
+    }
+
+    #[test]
+    fn missing_package_manager_skips_install_without_prompt_or_execution() {
+        let tool = ToolSpec {
+            install: |_| Supported(vec![Command::new("npm", &["install", "-g", "footool"])]),
+            ..footool()
+        };
+        let mut fx = Fixture::new();
+        let report = fx.sync(&tool, None);
+        assert_eq!(report.outcome, Outcome::Skip);
+        assert!(report.reason.unwrap().contains("Node.js"));
+        assert!(fx.exec.calls.is_empty());
+        assert!(fx.consent_log.is_empty());
     }
 
     #[test]

@@ -5,7 +5,22 @@
 use std::process::Command;
 
 fn bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_sync-ai-clis"))
+    // Smoke tests must not depend on the developer's config or installed
+    // tools, whose --version probes can run slowly or access the network.
+    let sandbox = std::env::temp_dir().join(format!("sync-smoke-empty-{}", std::process::id()));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_sync-ai-clis"));
+    for name in [
+        "HOME",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+    ] {
+        cmd.env(name, &sandbox);
+    }
+    cmd.env("PATH", "");
+    cmd
 }
 
 #[test]
@@ -75,6 +90,32 @@ fn dry_run_json_emits_spec_schema_without_executing() {
             assert!(row.get(key).is_some(), "row missing {key}: {row}");
         }
     }
+}
+
+#[cfg(windows)]
+#[test]
+fn dry_run_can_probe_a_windows_cmd_shim_from_path() {
+    let dir = std::env::temp_dir().join(format!("sync smoke shim {}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("codex.cmd"),
+        "@echo off\r\necho codex-cli 1.2.3\r\n",
+    )
+    .unwrap();
+    let out = bin()
+        .env("PATH", &dir)
+        .args(["--dry-run", "--no-install", "--only", "codex", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let rows: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(rows[0]["installed"], true);
+    assert_eq!(rows[0]["before"], "codex-cli 1.2.3");
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
