@@ -115,7 +115,8 @@ pub struct CaptureResult {
 
 pub trait CommandRunner {
     /// Runs interactively (stdio inherited) — installers and updaters may
-    /// prompt or stream progress. Ok(true) on exit code 0.
+    /// prompt or stream progress. Ok(true) on exit code 0, or a documented
+    /// package-manager no-op result such as WinGet's already-current code.
     fn run(&mut self, cmd: &Command) -> io::Result<bool>;
 
     /// Runs capturing stdout (read-only probes like `--version`).
@@ -159,10 +160,10 @@ impl CommandRunner for RealRunner {
             // Stream output immediately, without buffering installer logs
             // or closing stdin while an installer is asking a question.
             let status = Self::process(cmd).stdout(io::stderr()).status()?;
-            return Ok(status.success());
+            return Ok(run_succeeded(cmd, status.code()));
         }
         let status = Self::process(cmd).status()?;
-        Ok(status.success())
+        Ok(run_succeeded(cmd, status.code()))
     }
 
     fn capture(&mut self, cmd: &Command) -> io::Result<CaptureResult> {
@@ -172,6 +173,20 @@ impl CommandRunner for RealRunner {
             stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
         })
     }
+}
+
+fn run_succeeded(cmd: &Command, code: Option<i32>) -> bool {
+    // WinGet returns this HRESULT when upgrade finds no applicable update.
+    // Keep the exception limited to that program and subcommand: install,
+    // version probes and every other nonzero status must still fail.
+    // https://github.com/microsoft/winget-cli/blob/master/doc/windows/package-manager/winget/returnCodes.md
+    const WINGET_UPDATE_NOT_APPLICABLE: i32 = 0x8A15_002B_u32 as i32;
+    code == Some(0)
+        || (code == Some(WINGET_UPDATE_NOT_APPLICABLE)
+            && cmd.args.first().is_some_and(|arg| arg == "upgrade")
+            && cmd.program.rsplit(['/', '\\']).next().is_some_and(|name| {
+                name.eq_ignore_ascii_case("winget") || name.eq_ignore_ascii_case("winget.exe")
+            }))
 }
 
 /// Records every call and replays scripted outcomes FIFO per matching
@@ -296,6 +311,32 @@ mod tests {
         let cmd = Command::sh("echo hi");
         assert_eq!(cmd.program, "sh");
         assert_eq!(cmd.args, vec!["-c", "echo hi"]);
+    }
+
+    #[test]
+    fn winget_already_current_is_success_only_for_upgrade() {
+        let current = Some(-1978335189);
+        for program in ["winget", "winget.exe", r"C:\WindowsApps\WinGet.exe"] {
+            assert!(run_succeeded(
+                &Command::new(program, &["upgrade", "--id", "OpenAI.Codex"]),
+                current
+            ));
+            assert!(!run_succeeded(
+                &Command::new(program, &["install", "--id", "OpenAI.Codex"]),
+                current
+            ));
+            assert!(!run_succeeded(
+                &Command::new(program, &["--version"]),
+                current
+            ));
+            assert!(!run_succeeded(
+                &Command::new(program, &["upgrade"]),
+                Some(1)
+            ));
+            assert!(!run_succeeded(&Command::new(program, &["upgrade"]), None));
+        }
+        assert!(!run_succeeded(&Command::new("npm", &["upgrade"]), current));
+        assert!(run_succeeded(&Command::new("npm", &["install"]), Some(0)));
     }
 
     #[cfg(unix)]

@@ -89,17 +89,14 @@ fn is_executable(path: &Path) -> bool {
     let Ok(metadata) = path.metadata() else {
         return false;
     };
-    if !metadata.is_file() {
-        return false;
-    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        metadata.permissions().mode() & 0o111 != 0
+        metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
     }
     #[cfg(not(unix))]
     {
-        true
+        metadata.is_file()
     }
 }
 
@@ -425,7 +422,10 @@ mod tests {
 
     #[test]
     fn windows_npm_shims_keep_their_package_channel_and_owner() {
-        let root = std::env::temp_dir().join(format!("sync-npm-shim-{}", std::process::id()));
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("sync-npm-shim-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let shim = root.join("codex.cmd");
         std::fs::write(
