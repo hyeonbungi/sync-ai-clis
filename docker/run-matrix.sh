@@ -34,7 +34,7 @@ docker run --rm "${PLATFORM_ARGS[@]}" \
   -v "$ROOT":/src -w /src \
   -v sync-ai-clis-cargo-registry:/usr/local/cargo/registry \
   rust:1-bookworm \
-  cargo build --release --quiet --target-dir /src/target-linux
+  cargo build --release --locked --quiet --target-dir /src/target-linux
 BIN="$ROOT/target-linux/release/sync-ai-clis"
 
 run_leg() {
@@ -65,7 +65,7 @@ if [[ "${RUN_MUSL:-0}" == "1" ]]; then
     -v "$ROOT":/src -w /src \
     -v sync-ai-clis-cargo-registry-musl:/usr/local/cargo/registry \
     rust:1-alpine \
-    sh -c "apk add --no-cache musl-dev >/dev/null && cargo build --release --quiet --target-dir /src/target-linux-musl"
+    sh -c "apk add --no-cache musl-dev >/dev/null && cargo build --release --locked --quiet --target-dir /src/target-linux-musl"
   MUSL_BIN="$ROOT/target-linux-musl/release/sync-ai-clis"
   if run_leg "alpine:3.20" "$MUSL_BIN"; then
     echo "==> [alpine:3.20/musl] OK"

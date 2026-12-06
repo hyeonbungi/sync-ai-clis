@@ -2,7 +2,7 @@
 # — replaces the NPM_TOKEN flow (granular write tokens cap at 90 days and
 # enforce 2FA). Requires npm CLI >= 11.5.1; provenance attaches
 # automatically. Chains on Release completing, dispatch as fallback;
-# dispatch's dry-run validates auth/config without publishing.
+# dispatch's dry-run validates the package without publishing.
 #
 # npmjs side: package sync-ai-clis → Settings → Trusted publisher → GitHub
 # Actions, repo hyeonbungi/sync-ai-clis, workflow file `publish-npm.yml`
