@@ -66,6 +66,12 @@ pub fn check_tool(
     }
     result.installed = true;
     result.current = capture_first_line(probe, &Command::new(tool.bin, tool.version_args));
+    if result.current.is_none() {
+        result.status = Status::Unknown;
+        result.note =
+            Some("could not read the installed version; run `doctor` to diagnose".to_string());
+        return result;
+    }
 
     match (tool.latest_source)(os) {
         LatestSource::SelfUpdating => {
@@ -93,7 +99,7 @@ pub fn check_tool(
 fn capture_first_line(probe: &mut dyn CommandRunner, cmd: &Command) -> Option<String> {
     match probe.capture(cmd) {
         Ok(cap) if cap.success => {
-            let line = cap.stdout.lines().next().unwrap_or("").trim();
+            let line = cap.stdout.trim().lines().next().unwrap_or("").trim();
             (!line.is_empty()).then(|| line.to_string())
         }
         _ => None,
@@ -112,7 +118,7 @@ fn latest_version(
     }
     match extract {
         Extract::Raw => {
-            let line = cap.stdout.lines().next().unwrap_or("").trim();
+            let line = cap.stdout.trim().lines().next().unwrap_or("").trim();
             (!line.is_empty()).then(|| line.to_string())
         }
         Extract::JsonKey(key) => {
@@ -160,11 +166,26 @@ pub fn render(results: &[CheckResult]) -> String {
         .filter(|r| r.status == Status::UpdateAvailable)
         .count();
     lines.push(String::new());
+    let unknown = results
+        .iter()
+        .filter(|r| r.status == Status::Unknown)
+        .count();
+    let checked = results
+        .iter()
+        .filter(|r| matches!(r.status, Status::Current | Status::UpdateAvailable))
+        .count();
     lines.push(match updates {
+        0 if unknown > 0 => {
+            "Update check incomplete — some versions could not be determined.".to_string()
+        }
+        0 if checked == 0 => "No installed tool versions were compared.".to_string(),
         0 => "All checked tools are up to date.".to_string(),
         1 => "1 update available.".to_string(),
         n => format!("{n} updates available."),
     });
+    if updates > 0 && unknown > 0 {
+        lines.push(format!("{unknown} tools could not be checked."));
+    }
     lines.join("\n")
 }
 
@@ -290,6 +311,21 @@ mod tests {
     }
 
     #[test]
+    fn version_probes_ignore_surrounding_whitespace() {
+        let mut probe = MockRunner::new();
+        probe.script_capture("footool --version", true, "\n  footool 1.2.3\n\n");
+        probe.script_capture("npm view footool version", true, "\n  1.2.4 \n\n");
+        let r = run(
+            &npm_tool(),
+            &|_| Some(PathBuf::from("/x/footool")),
+            &mut probe,
+        );
+        assert_eq!(r.current.as_deref(), Some("footool 1.2.3"));
+        assert_eq!(r.latest.as_deref(), Some("1.2.4"));
+        assert_eq!(r.status, Status::UpdateAvailable);
+    }
+
+    #[test]
     fn unknown_when_latest_probe_fails() {
         let mut probe = MockRunner::new();
         probe.script_capture("footool --version", true, "1.0.0");
@@ -338,6 +374,33 @@ mod tests {
         assert_eq!(r.status, Status::SelfUpdating);
         assert_eq!(r.current.as_deref(), Some("2.0.0"));
         assert_eq!(r.latest, None);
+    }
+
+    #[test]
+    fn broken_self_updating_tool_is_unknown() {
+        let tool = ToolSpec {
+            latest_source: |_| LatestSource::SelfUpdating,
+            ..npm_tool()
+        };
+        let mut probe = MockRunner::new();
+        probe.script_capture("footool --version", false, "");
+        let r = run(&tool, &|_| Some(PathBuf::from("/x/footool")), &mut probe);
+        assert_eq!(r.status, Status::Unknown);
+        assert!(r.note.as_deref().unwrap().contains("doctor"));
+        assert_eq!(exit_code(&[r]), 1);
+    }
+
+    #[test]
+    fn empty_installed_version_does_not_probe_latest() {
+        let mut probe = MockRunner::new();
+        probe.script_capture("footool --version", true, " \n");
+        let r = run(
+            &npm_tool(),
+            &|_| Some(PathBuf::from("/x/footool")),
+            &mut probe,
+        );
+        assert_eq!(r.status, Status::Unknown);
+        assert_eq!(probe.calls.len(), 1);
     }
 
     #[test]
@@ -427,6 +490,30 @@ mod tests {
         assert!(out.contains("up to date"), "{out}");
         assert!(out.contains("self-updating (auto)"), "{out}");
         assert!(out.contains("1 update available."), "{out}");
+    }
+
+    #[test]
+    fn render_unknown_does_not_claim_tools_are_current() {
+        let out = render(&[
+            result("Claude Code", Status::Current, "1.0.0", Some("1.0.0")),
+            result("Codex CLI", Status::Unknown, "1.0.0", None),
+        ]);
+        assert!(out.contains("Update check incomplete"), "{out}");
+        assert!(!out.contains("All checked tools are up to date"), "{out}");
+    }
+
+    #[test]
+    fn render_without_comparisons_does_not_claim_tools_are_current() {
+        for results in [
+            vec![],
+            vec![result("Kiro CLI", Status::SelfUpdating, "1.0.0", None)],
+        ] {
+            let out = render(&results);
+            assert!(
+                out.contains("No installed tool versions were compared"),
+                "{out}"
+            );
+        }
     }
 
     #[test]

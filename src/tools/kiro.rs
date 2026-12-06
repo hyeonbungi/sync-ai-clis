@@ -1,5 +1,5 @@
-//! Kiro CLI, AWS (SPEC §7.4). Native self-update (`kiro-cli update
-//! --non-interactive`, background auto-apply). No package-manager channels.
+//! Kiro CLI, AWS (SPEC §7.4). Native self-update (`kiro-cli update`,
+//! background auto-apply), or Homebrew on macOS.
 //! Windows requires Win11 and uses the official PowerShell installer.
 //! The official Unix installer handles the glibc≥2.34 vs musl variant on
 //! Linux.
@@ -32,27 +32,22 @@ pub fn spec() -> ToolSpec {
 
 fn install_dir(os: &OsInfo) -> Option<PathBuf> {
     match os.os {
-        Os::MacOs => Some(
-            PathBuf::from("/Applications")
-                .join("Kiro CLI.app")
-                .join("Contents")
-                .join("MacOS"),
-        ),
-        Os::Linux => dirs::home_dir().map(|home| home.join(".local").join("bin")),
-        Os::Windows => Some(
-            std::env::var_os("ProgramFiles")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from(r"C:\Program Files"))
-                .join("Kiro-Cli"),
-        ),
+        // CLI 3.x replaced the macOS desktop app with a standalone binary.
+        Os::MacOs | Os::Linux => dirs::home_dir().map(|home| home.join(".local").join("bin")),
+        // The default 3.x MSI is per-user (Directory table: INSTALLFOLDER
+        // under LocalAppDataFolder), despite the install script's old message.
+        Os::Windows => std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .or_else(|| dirs::home_dir().map(|home| home.join("AppData").join("Local")))
+            .map(|base| base.join("Kiro-Cli")),
     }
 }
 
 fn install(os: &OsInfo) -> Support<Vec<Command>> {
     match os.os {
-        Os::MacOs | Os::Linux => Support::Supported(vec![Command::sh(&format!(
-            "curl -fsSL {INSTALL_URL} | bash"
-        ))]),
+        Os::MacOs | Os::Linux => {
+            Support::Supported(vec![Command::shell_installer(INSTALL_URL, "bash")])
+        }
         Os::Windows if !os.is_windows_11() => {
             Support::Unsupported("Kiro requires Windows 11 (SPEC §7.4)")
         }
@@ -62,13 +57,15 @@ fn install(os: &OsInfo) -> Support<Vec<Command>> {
     }
 }
 
-fn update(_os: &OsInfo, source: InstallSource) -> Support<Vec<Command>> {
+fn update(os: &OsInfo, source: InstallSource) -> Support<Vec<Command>> {
     match source {
-        InstallSource::Native => Support::Supported(vec![Command::new(
-            "kiro-cli",
-            &["update", "--non-interactive"],
+        InstallSource::Native => Support::Supported(vec![Command::new("kiro-cli", &["update"])]),
+        InstallSource::Brew if os.os == Os::MacOs => Support::Supported(vec![Command::new(
+            "brew",
+            &["upgrade", "--cask", "kiro-cli"],
         )]),
-        _ => Support::Unsupported("Kiro has no package-manager channel (SPEC §7.4)"),
+        InstallSource::Brew => Support::Unsupported("Kiro brew cask is macOS-only"),
+        _ => Support::Unsupported("Kiro has no confirmed npm/winget/Scoop channel"),
     }
 }
 

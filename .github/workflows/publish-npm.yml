@@ -2,7 +2,7 @@
 # — replaces the NPM_TOKEN flow (granular write tokens cap at 90 days and
 # enforce 2FA). Requires npm CLI >= 11.5.1; provenance attaches
 # automatically. Chains on Release completing, dispatch as fallback;
-# dispatch's dry-run validates auth/config without publishing.
+# dispatch's dry-run validates the package without publishing.
 #
 # npmjs side: package sync-ai-clis → Settings → Trusted publisher → GitHub
 # Actions, repo hyeonbungi/sync-ai-clis, workflow file `publish-npm.yml`
@@ -30,7 +30,12 @@ permissions:
 
 jobs:
   publish:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       startsWith(github.event.workflow_run.head_branch, 'v'))
     runs-on: ubuntu-latest
     steps:
       - name: Resolve version
@@ -44,9 +49,7 @@ jobs:
           else
             version="${RUN_BRANCH#v}"
           fi
-          case "$version" in
-            *[!0-9.]*|"") echo "unexpected version: $version" >&2; exit 2 ;;
-          esac
+          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "unexpected version: $version" >&2; exit 2; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v5
         with:
@@ -66,19 +69,9 @@ jobs:
           DRY_RUN: ${{ inputs.dry-run }}
         run: |
           if [ "$DRY_RUN" = "true" ]; then
-            # npm --dry-run still authenticates and validates against the
-            # registry; "cannot publish over" on an already-released version
-            # therefore PROVES the OIDC trusted-publisher config works.
-            set +e
-            out=$(npm publish ./sync-ai-clis-npm-package.tar.gz --access public --dry-run 2>&1)
-            code=$?
-            set -e
-            echo "$out"
-            if [ "$code" -eq 0 ] || echo "$out" | grep -q "cannot publish over"; then
-              echo "dry-run OK (authenticated via OIDC, nothing published)"
-              exit 0
-            fi
-            exit "$code"
+            npm publish ./sync-ai-clis-npm-package.tar.gz --access public --dry-run
+            echo "dry-run OK (package validated; publishing authorization is verified during publish)"
+            exit 0
           fi
           if [ "$(npm view "sync-ai-clis@$VERSION" version 2>/dev/null)" = "$VERSION" ]; then
             echo "npm already at $VERSION — skipping"

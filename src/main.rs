@@ -55,7 +55,7 @@ fn run() -> i32 {
 
     // Exhaustive on purpose: a new subcommand must be wired here to compile.
     match cli.command {
-        Some(Subcmd::List) => return list(&tools),
+        Some(Subcmd::List) => return list(&tools, cli.json),
         Some(Subcmd::Doctor) => return doctor_cmd(&tools, &os, cli.json),
         Some(Subcmd::Check) => return check_cmd(&tools, &os, cli.json),
         Some(Subcmd::Audit { accept }) => return audit_cmd(&tools, &os, cli.json, accept),
@@ -197,30 +197,53 @@ fn audit_cmd(tools: &[ToolSpec], os: &OsInfo, json: bool, accept: bool) -> i32 {
 }
 
 /// `list` / `status`: read-only table of known tools (SPEC §6.1).
-fn list(tools: &[ToolSpec]) -> i32 {
+fn list(tools: &[ToolSpec], json: bool) -> i32 {
     let mut probe = RealRunner::interactive();
-    anstream::println!("{:<18} {:<10} {}", "TOOL", "INSTALLED", "VERSION");
+    let mut rows = Vec::new();
+    if !json {
+        anstream::println!("{:<18} {:<10} {}", "TOOL", "INSTALLED", "VERSION");
+    }
     for tool in tools {
         let found = source::find_in_path(tool.bin);
-        let version = found.as_ref().and_then(|_| {
-            match probe.capture(&Command::new(tool.bin, tool.version_args)) {
-                Ok(cap) if cap.success => Some(cap.stdout.lines().next().unwrap_or("").to_string()),
+        let version = found.as_ref().and_then(|path| {
+            match probe.capture(&Command::new(&path.to_string_lossy(), tool.version_args)) {
+                Ok(cap) if cap.success => cap
+                    .stdout
+                    .lines()
+                    .map(str::trim)
+                    .find(|line| !line.is_empty())
+                    .map(str::to_owned),
                 _ => None,
             }
         });
-        anstream::println!(
-            "{:<18} {:<10} {}",
-            tool.display,
-            if found.is_some() { "yes" } else { "no" },
-            version.as_deref().unwrap_or("-")
+        if json {
+            rows.push(serde_json::json!({
+                "id": tool.id,
+                "display": tool.display,
+                "installed": found.is_some(),
+                "version": version,
+            }));
+        } else {
+            anstream::println!(
+                "{:<18} {:<10} {}",
+                tool.display,
+                if found.is_some() { "yes" } else { "no" },
+                version.as_deref().unwrap_or("-")
+            );
+        }
+    }
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&rows).expect("list serialization")
         );
     }
     0
 }
 
 fn prompt_install(display: &str) -> bool {
-    print!("{display} is not installed. Install it? (y/N) ");
-    std::io::stdout().flush().ok();
+    eprint!("{display} is not installed. Install it? (y/N) ");
+    std::io::stderr().flush().ok();
     let mut answer = String::new();
     if std::io::stdin().read_line(&mut answer).is_err() {
         return false;

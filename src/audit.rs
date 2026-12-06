@@ -19,7 +19,7 @@ pub enum Status {
     Changed,
     /// No baseline yet — `audit --accept` registers one (audit never writes).
     Unregistered,
-    /// The script could not be fetched (network/HTTP failure).
+    /// The script could not be fetched or its baseline could not be read/written.
     Unavailable,
     /// The tool has no remote install script (npm-managed, like gemini).
     NotApplicable,
@@ -50,9 +50,10 @@ pub fn audit_tool(
         Err(result) => return result,
     };
     let (status, diff) = match store.load(tool.id) {
-        None => (Status::Unregistered, None),
-        Some(baseline) if baseline == content => (Status::Unchanged, None),
-        Some(baseline) => (Status::Changed, Some(unified_diff(&baseline, &content))),
+        Ok(None) => (Status::Unregistered, None),
+        Ok(Some(baseline)) if baseline == content => (Status::Unchanged, None),
+        Ok(Some(baseline)) => (Status::Changed, Some(unified_diff(&baseline, &content))),
+        Err(_) => (Status::Unavailable, None),
     };
     AuditResult {
         id: tool.id,
@@ -106,8 +107,24 @@ fn fetch_current(
     let Some(url) = (tool.install_script)(os) else {
         return Err(terminal(Status::NotApplicable, None));
     };
-    match fetch.capture(&Command::new("curl", &["-fsSL", url])) {
-        Ok(cap) if cap.success => Ok((url.to_string(), cap.stdout)),
+    match fetch.capture(&Command::new(
+        "curl",
+        &[
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "--connect-timeout",
+            "10",
+            "--max-time",
+            "60",
+            "-fsSL",
+            url,
+        ],
+    )) {
+        Ok(cap) if cap.success && !cap.stdout.trim().is_empty() => {
+            Ok((url.to_string(), cap.stdout))
+        }
         _ => Err(terminal(Status::Unavailable, Some(url.to_string()))),
     }
 }
@@ -156,13 +173,27 @@ pub fn render(results: &[AuditResult]) -> String {
         .iter()
         .filter(|r| r.status == Status::Unchanged)
         .count();
-    lines.push(match (changed, unchanged) {
-        (0, 0) => "No baselines recorded yet.".to_string(),
-        (0, _) => "All tracked scripts unchanged.".to_string(),
-        (1, _) => "1 script changed — review the diff above.".to_string(),
-        (n, _) => format!("{n} scripts changed — review the diffs above."),
+    let unavailable = results
+        .iter()
+        .filter(|r| r.status == Status::Unavailable)
+        .count();
+    let unregistered = results.iter().any(|r| r.status == Status::Unregistered);
+    lines.push(match (changed, unchanged, unavailable, unregistered) {
+        (1, _, _, _) => "1 script changed — review the diff above.".to_string(),
+        (n, _, _, _) if n > 1 => format!("{n} scripts changed — review the diffs above."),
+        (_, _, n, _) if n > 0 => {
+            "Audit incomplete — some scripts or baselines were unavailable.".to_string()
+        }
+        (0, 0, 0, true) => "No baselines recorded yet.".to_string(),
+        (0, 0, 0, false) => "No remote install scripts to audit.".to_string(),
+        _ => "All tracked scripts unchanged.".to_string(),
     });
-    if results.iter().any(|r| r.status == Status::Unregistered) {
+    if changed > 0 && unavailable > 0 {
+        lines.push(format!(
+            "{unavailable} scripts or baselines were unavailable."
+        ));
+    }
+    if unregistered {
         lines.push(
             "Some scripts are unregistered — run `audit --accept` to set the baseline.".to_string(),
         );
@@ -175,7 +206,7 @@ fn status_label(status: Status) -> &'static str {
         Status::Unchanged => "unchanged",
         Status::Changed => "changed",
         Status::Unregistered => "unregistered",
-        Status::Unavailable => "unavailable (could not fetch)",
+        Status::Unavailable => "unavailable (fetch or baseline access failed)",
         Status::NotApplicable => "not applicable (no remote install script)",
     }
 }
@@ -257,7 +288,7 @@ mod tests {
         BaselineStore::new(dir)
     }
 
-    const FETCH: &str = "curl -fsSL https://example/install.sh";
+    const FETCH: &str = "curl --proto =https --proto-redir =https --connect-timeout 10 --max-time 60 -fsSL https://example/install.sh";
 
     #[test]
     fn unchanged_when_content_matches_baseline() {
@@ -292,7 +323,7 @@ mod tests {
         fetch.script_capture(FETCH, true, "body\n");
         let r = audit_tool(&script_tool(), &macos(), &mut fetch, &store);
         assert_eq!(r.status, Status::Unregistered);
-        assert_eq!(store.load("footool"), None, "audit must not write");
+        assert_eq!(store.load("footool").unwrap(), None, "audit must not write");
     }
 
     #[test]
@@ -320,7 +351,37 @@ mod tests {
         fetch.script_capture(FETCH, true, "accepted-body\n");
         let r = accept_tool(&script_tool(), &macos(), &mut fetch, &store);
         assert_eq!(r.status, Status::Unchanged);
-        assert_eq!(store.load("footool").as_deref(), Some("accepted-body\n"));
+        assert_eq!(
+            store.load("footool").unwrap().as_deref(),
+            Some("accepted-body\n")
+        );
+    }
+
+    #[test]
+    fn empty_fetch_cannot_replace_an_accepted_baseline() {
+        let store = temp_store("empty-fetch");
+        store.save("footool", "accepted-body\n").unwrap();
+        let mut fetch = MockRunner::new();
+        fetch.script_capture(FETCH, true, " \n");
+        let r = accept_tool(&script_tool(), &macos(), &mut fetch, &store);
+        assert_eq!(r.status, Status::Unavailable);
+        assert_eq!(
+            store.load("footool").unwrap().as_deref(),
+            Some("accepted-body\n")
+        );
+    }
+
+    #[test]
+    fn unreadable_baseline_is_an_audit_failure() {
+        let dir = std::env::temp_dir().join(format!("sync-audit-invalid-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("footool"), [0xff]).unwrap();
+        let store = BaselineStore::new(dir);
+        let mut fetch = MockRunner::new();
+        fetch.script_capture(FETCH, true, "body\n");
+        let r = audit_tool(&script_tool(), &macos(), &mut fetch, &store);
+        assert_eq!(r.status, Status::Unavailable);
+        assert_eq!(exit_code(&[r]), 1);
     }
 
     #[test]
@@ -390,6 +451,24 @@ mod tests {
     fn render_all_unchanged_summary() {
         let out = render(&[result("Claude Code", Status::Unchanged, None)]);
         assert!(out.contains("All tracked scripts unchanged"), "{out}");
+    }
+
+    #[test]
+    fn render_does_not_claim_success_when_a_script_is_unavailable() {
+        let out = render(&[
+            result("Claude Code", Status::Unchanged, None),
+            result("Codex CLI", Status::Unavailable, None),
+        ]);
+        assert!(out.contains("Audit incomplete"), "{out}");
+        assert!(!out.contains("All tracked scripts unchanged"), "{out}");
+        let out = render(&[result("Codex CLI", Status::Unavailable, None)]);
+        assert!(!out.contains("No baselines recorded yet"), "{out}");
+    }
+
+    #[test]
+    fn render_no_applicable_scripts_does_not_suggest_a_baseline_is_missing() {
+        let out = render(&[result("Gemini CLI", Status::NotApplicable, None)]);
+        assert!(out.contains("No remote install scripts to audit"), "{out}");
     }
 
     #[test]

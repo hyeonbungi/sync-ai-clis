@@ -79,10 +79,19 @@ impl OsInfo {
 /// Parses the build number out of `cmd /c ver` output, e.g.
 /// `Microsoft Windows [Version 10.0.22631.4169]` → 22631.
 pub fn parse_windows_build(ver_output: &str) -> Option<u32> {
-    let marker = "[Version ";
-    let start = ver_output.find(marker)? + marker.len();
-    let end = ver_output[start..].find(']')? + start;
-    ver_output[start..end].split('.').nth(2)?.parse().ok()
+    // `ver` localizes the label (for example [버전 ...] on Korean Windows).
+    // The dotted version itself is stable across locales.
+    let bracket = ver_output.split_once('[')?.1.split_once(']')?.0;
+    let version = bracket.split_whitespace().next_back()?;
+    let parts: Vec<_> = version.split('.').collect();
+    if parts.len() != 4
+        || parts
+            .iter()
+            .any(|p| p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return None;
+    }
+    parts[2].parse().ok()
 }
 
 /// Parses a glibc version from `getconf GNU_LIBC_VERSION` ("glibc 2.39")
@@ -117,7 +126,7 @@ pub fn parse_libc_from_ldd(output: &str) -> Option<Libc> {
 /// Runs `cmd /c ver` (Windows only at runtime).
 fn probe_windows_build() -> Option<u32> {
     let out = std::process::Command::new("cmd")
-        .args(["/c", "ver"])
+        .args(["/d", "/c", "ver"])
         .output()
         .ok()?;
     parse_windows_build(&String::from_utf8_lossy(&out.stdout))
@@ -186,6 +195,24 @@ mod tests {
             Some(19045)
         );
         assert_eq!(parse_windows_build("not a version string"), None);
+    }
+
+    #[test]
+    fn windows_build_detection_is_independent_of_display_language() {
+        for output in [
+            "Microsoft Windows [버전 10.0.26100.1234]",
+            "Microsoft Windows [版本 10.0.22631.4169]",
+            "Microsoft Windows [Versione 10.0.22631.4169]",
+        ] {
+            assert!(parse_windows_build(output).is_some(), "{output}");
+        }
+        for output in [
+            "[Version 10.0.nope.4]",
+            "[Version 10.0.22631]",
+            "[Version 10..22631.4]",
+        ] {
+            assert_eq!(parse_windows_build(output), None);
+        }
     }
 
     #[test]

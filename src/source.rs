@@ -1,7 +1,6 @@
 //! Install-source classification (SPEC §5.1). A tool already installed via a
 //! package manager is updated through that same channel instead of being
-//! installed twice (SPEC §4 insight). Detection logic lands with P1-004;
-//! the enum lives here because ToolSpec update plans key on it.
+//! installed twice (SPEC §4 insight).
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstallSource {
@@ -43,7 +42,7 @@ impl InstallSource {
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-/// Finds `bin` on the process PATH (`bin.exe` is also tried, for Windows).
+/// Finds an executable on PATH, including Windows npm command shims.
 pub fn find_in_path(bin: &str) -> Option<PathBuf> {
     find_in_path_env(bin, std::env::var_os("PATH")?.as_ref())
 }
@@ -62,14 +61,43 @@ pub fn find_all_in_path_env(bin: &str, path_var: &OsStr) -> Vec<PathBuf> {
         if dir.as_os_str().is_empty() {
             continue;
         }
-        if let Some(hit) = [dir.join(bin), dir.join(format!("{bin}.exe"))]
+        if let Some(hit) = executable_names(bin)
             .into_iter()
-            .find(|candidate| candidate.is_file())
+            .map(|name| dir.join(name))
+            .find(|candidate| is_executable(candidate))
         {
             matches.push(hit);
         }
     }
     matches
+}
+
+fn executable_names(bin: &str) -> Vec<String> {
+    if cfg!(windows) && Path::new(bin).extension().is_none() {
+        // npm installs a Unix shell script alongside its .cmd shim. Windows
+        // must select the launchable shim, not that extensionless script.
+        [".exe", ".com", ".cmd", ".bat", ""]
+            .iter()
+            .map(|suffix| format!("{bin}{suffix}"))
+            .collect()
+    } else {
+        vec![bin.to_string()]
+    }
+}
+
+fn is_executable(path: &Path) -> bool {
+    let Ok(metadata) = path.metadata() else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        metadata.is_file()
+    }
 }
 
 /// Classifies how a binary was installed from its **resolved** path.
@@ -89,7 +117,7 @@ pub fn classify_path(resolved_path: &str) -> InstallSource {
         InstallSource::Scoop
     } else if normalized.contains("/winget/") {
         InstallSource::Winget
-    } else if normalized.contains("homebrew") || normalized.contains("linuxbrew") {
+    } else if normalized.contains("/homebrew/") || normalized.contains("/.linuxbrew/") {
         InstallSource::Brew
     } else {
         InstallSource::Native
@@ -100,7 +128,51 @@ pub fn classify_path(resolved_path: &str) -> InstallSource {
 /// Unresolvable paths classify as found.
 pub fn detect_from_path(path: &Path) -> InstallSource {
     let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    classify_path(&resolved.to_string_lossy())
+    let source = classify_path(&resolved.to_string_lossy());
+    if source != InstallSource::Native {
+        return source;
+    }
+    shim_target(&resolved)
+        .map(|target| classify_path(&target.to_string_lossy()))
+        .unwrap_or(source)
+}
+
+/// Windows npm uses small text launchers rather than symlinks. Inspect only
+/// known quoted target forms; never run a launcher or expand its shell code.
+fn shim_target(path: &Path) -> Option<PathBuf> {
+    use std::io::Read;
+
+    let extension = path.extension().and_then(OsStr::to_str).unwrap_or("");
+    if !["", "cmd", "bat", "ps1"].contains(&extension.to_ascii_lowercase().as_str()) {
+        return None;
+    }
+    let file = std::fs::File::open(path).ok()?;
+    if file.metadata().ok()?.len() > 64 * 1024 {
+        return None;
+    }
+    let mut contents = String::new();
+    file.take(64 * 1024).read_to_string(&mut contents).ok()?;
+    for quoted in contents.split('"') {
+        let normalized = quoted.replace('\\', "/");
+        for prefix in ["%dp0%/", "%~dp0%/", "$basedir/"] {
+            if let Some(relative) = normalized.strip_prefix(prefix)
+                && relative.starts_with("node_modules/")
+                && !relative.split('/').any(|part| part == "..")
+            {
+                return Some(path.parent()?.join(relative));
+            }
+        }
+        // A plain Windows launcher may point directly into WinGet's store.
+        // Only use a literal absolute executable path, without variables.
+        if Path::new(quoted).is_absolute()
+            && !quoted.contains(['%', '$', '\n', '\r'])
+            && quoted.to_ascii_lowercase().ends_with(".exe")
+            && Path::new(quoted).is_file()
+        {
+            return Some(PathBuf::from(quoted));
+        }
+    }
+    None
 }
 
 /// The npm executable that owns an npm-global install, resolved from the
@@ -112,6 +184,7 @@ pub fn detect_from_path(path: &Path) -> InstallSource {
 /// layout doesn't match — callers fall back to plain `npm`.
 pub fn owning_npm(bin_path: &Path) -> Option<PathBuf> {
     let resolved = std::fs::canonicalize(bin_path).unwrap_or_else(|_| bin_path.to_path_buf());
+    let resolved = shim_target(&resolved).unwrap_or(resolved);
     for ancestor in resolved.ancestors() {
         if ancestor
             .file_name()
@@ -145,6 +218,15 @@ pub fn owning_npm(bin_path: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn executable(path: &Path) {
+        std::fs::write(path, "#!/bin/sh\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
 
     #[test]
     fn classifies_brew_cellar_and_caskroom_and_linuxbrew() {
@@ -277,8 +359,8 @@ mod tests {
         let (first, second) = (root.join("a"), root.join("b"));
         std::fs::create_dir_all(&first).unwrap();
         std::fs::create_dir_all(&second).unwrap();
-        std::fs::write(first.join("footool"), "#!/bin/sh\n").unwrap();
-        std::fs::write(second.join("footool"), "#!/bin/sh\n").unwrap();
+        executable(&first.join("footool"));
+        executable(&second.join("footool"));
 
         let path_var = std::env::join_paths([first.clone(), second.clone()]).unwrap();
         assert_eq!(
@@ -296,7 +378,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("sync-ai-clis-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let bin = dir.join("footool");
-        std::fs::write(&bin, "#!/bin/sh\n").unwrap();
+        executable(&bin);
 
         let path_var = std::env::join_paths([dir.clone()]).unwrap();
         assert_eq!(find_in_path_env("footool", &path_var), Some(bin.clone()));
@@ -324,5 +406,96 @@ mod tests {
         assert_eq!(detect_from_path(&plain), InstallSource::Native);
 
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn arbitrary_homebrew_substrings_do_not_select_brew() {
+        assert_eq!(
+            classify_path("/Users/homebrew-dev/.local/bin/claude"),
+            InstallSource::Native
+        );
+        assert_eq!(
+            classify_path("/tmp/my-linuxbrew/bin/codex"),
+            InstallSource::Native
+        );
+    }
+
+    #[test]
+    fn windows_npm_shims_keep_their_package_channel_and_owner() {
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("sync-npm-shim-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let shim = root.join("codex.cmd");
+        std::fs::write(
+            &shim,
+            "@\"%dp0%\\node.exe\" \"%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js\" %*\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("npm.cmd"), "@echo off\n").unwrap();
+        // The package target may be missing: recovery must still use npm.
+        assert_eq!(detect_from_path(&shim), InstallSource::Npm);
+        assert_eq!(owning_npm(&shim), Some(root.join("npm.cmd")));
+        std::fs::write(&shim, "@echo node_modules is not a target\n").unwrap();
+        assert_eq!(detect_from_path(&shim), InstallSource::Native);
+        assert_eq!(owning_npm(&shim), None);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_lookup_prefers_exe_then_cmd_to_unix_shims() {
+        let root = std::env::temp_dir().join(format!("sync-path-win-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path_var = std::env::join_paths([&root]).unwrap();
+        for name in ["footool", "footool.cmd", "footool.exe"] {
+            executable(&root.join(name));
+        }
+        assert_eq!(
+            find_in_path_env("footool", &path_var),
+            Some(root.join("footool.exe"))
+        );
+        std::fs::remove_file(root.join("footool.exe")).unwrap();
+        assert_eq!(
+            find_in_path_env("footool", &path_var),
+            Some(root.join("footool.cmd"))
+        );
+        assert_eq!(
+            find_in_path_env("footool.cmd", &path_var),
+            Some(root.join("footool.cmd"))
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn literal_windows_launcher_preserves_winget_channel() {
+        let root = std::env::temp_dir().join(format!("sync-winget-shim-{}", std::process::id()));
+        let store = root.join("Microsoft/WinGet/Packages/OpenAI.Codex");
+        std::fs::create_dir_all(&store).unwrap();
+        let target = store.join("codex.exe");
+        executable(&target);
+        let launcher = root.join("codex.cmd");
+        std::fs::write(&launcher, format!("@\"{}\" %*", target.display())).unwrap();
+        assert_eq!(detect_from_path(&launcher), InstallSource::Winget);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_lookup_skips_non_executable_files() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("sync-path-mode-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("first")).unwrap();
+        std::fs::create_dir_all(root.join("second")).unwrap();
+        let first = root.join("first/footool");
+        let second = root.join("second/footool");
+        std::fs::write(&first, "not executable").unwrap();
+        std::fs::set_permissions(&first, std::fs::Permissions::from_mode(0o644)).unwrap();
+        executable(&second);
+        let path_var = std::env::join_paths([root.join("first"), root.join("second")]).unwrap();
+        assert_eq!(find_all_in_path_env("footool", &path_var), vec![second]);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

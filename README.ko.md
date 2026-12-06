@@ -40,7 +40,7 @@
 
 `sync-ai-clis`는 머신을 "알려진 AI CLI가 전부 설치되어 있고, 동작하고, 최신인 상태"로 맞추는(reconcile) 크로스플랫폼(macOS · Windows · Linux) Rust CLI입니다. 설치된 도구는 업데이트하고, 미설치 도구는 동의를 받아 설치하며, 작업이 끝나면 각 도구를 재검증합니다(`command -v`가 아니라 `--version`이 실제로 도는지 확인해 깨진 설치를 잡아냅니다).
 
-**현재 상태: 릴리스됨.** `list`·`doctor`·`check`·`audit`·`--dry-run`·동의 기반 설치/업데이트가 모두 동작하며, 테스트 150개와 Linux 컨테이너·macOS·Windows CI의 실채널 검증을 통과했습니다. 확정 결정, 아키텍처, 도구별 매트릭스, 테스트·릴리스 전략 등 전체 설계는 단일 진실 원천인 [SPEC.md](./SPEC.md)에 있습니다.
+**현재 상태: 릴리스됨.** `list`·`doctor`·`check`·`audit`·`--dry-run`·동의 기반 설치/업데이트를 구현했습니다. 오프라인 회귀 테스트와 Linux 컨테이너·macOS·Windows CI의 실채널 실행을 함께 사용하며, 검증 결과는 각 워크플로 실행에서 확인할 수 있습니다. 확정 결정, 아키텍처, 도구별 매트릭스, 테스트·릴리스 전략 등 전체 설계는 [SPEC.md](./SPEC.md)에 있습니다.
 
 ## At A Glance
 
@@ -50,9 +50,9 @@
 | 관리 도구 (v1) | `claude`, `codex`, `gemini`, `kiro-cli`, `agy` |
 | 플랫폼 | macOS · Windows · Linux |
 | 스택 | Rust (단일 바이너리) |
-| 상태 | 릴리스됨 — 3 OS 전부에서 엔진 검증 (오프라인 테스트 150개 + 실채널 CI) |
+| 상태 | 릴리스됨 — 3 OS 회귀 테스트 및 실채널 CI 구성 |
 | 배포 | GitHub Releases · Homebrew tap · npm · crates.io · winget · Scoop · ghcr (Docker) |
-| 테스트 | 오프라인 150개 + Docker 배포판 매트릭스 + 3 OS 실채널 CI |
+| 테스트 | 오프라인 회귀 테스트 + Docker 배포판 매트릭스 + 3 OS 실채널 CI |
 | 라이선스 | [MIT](./LICENSE) |
 | 저작자 | [hyeonbungi](https://github.com/hyeonbungi) |
 
@@ -112,6 +112,10 @@ sync-ai-clis --json          # 자동화용 JSON 요약
 
 종료 코드: `0` 전부 정상 · `1` 하나라도 실패 · `2` 사용법 오류 (`check`·`audit`는 `10` = 업데이트 있음/스크립트 변경을 추가로 사용). 설정은 `~/.config/sync-ai-clis/config.toml`에 둡니다(플래그가 config보다 우선).
 
+Windows에서는 `%APPDATA%\sync-ai-clis\config.toml`을 사용합니다. 명시한 `--only`는 설정 파일의 도구 목록을 대체하고, `--except`로 제외할 도구를 지정합니다. 설정 키의 오타는 실행 전에 사용법 오류로 알려줍니다.
+
+`list --json`과 `status --json`은 `{id, display, installed, version}` 객체의 배열을 반환합니다. JSON 모드의 stdout에는 JSON만 쓰고, 설치 확인 문구와 설치기 출력은 stderr로 보냅니다. 업데이트 명령이 실패하면 기존 바이너리가 동작해도 종료코드 `1`을 반환합니다. 새 설치도 PATH 또는 알려진 설치 경로에서 `--version` 실행을 확인해야 성공으로 처리합니다.
+
 ## 신뢰 모델
 
 이 도구는 원격 공식 설치기(`curl | bash`, `irm | iex`)와 패키지 매니저 명령을 실행하므로 보안 규칙을 설계에 못박아 둡니다([SPEC.md](./SPEC.md) §5.5):
@@ -135,7 +139,7 @@ sync-ai-clis --json          # 자동화용 JSON 요약
 ## 개발
 
 ```bash
-cargo test                 # 오프라인 테스트 150개 — 네트워크·시스템 변경 없음
+cargo test                 # 오프라인 회귀 테스트 — 네트워크·시스템 변경 없음
 cargo fmt --check && cargo clippy --all-targets -- -D warnings
 cargo run -- list          # 읽기 전용: 도구 감지·버전 표
 cargo run -- --dry-run     # 실행될 명령만 그대로 출력, 실행 없음
@@ -146,7 +150,8 @@ docker/run-matrix.sh       # 실제 설치/업데이트 통합 (일회용 컨테
 
 ## 알려진 제약
 
-- **Windows의 Kiro**: Windows 11이 필요합니다. 명령 선택은 오프라인으로 검증하고, 전체 데스크톱 설치 검증은 개발 머신이 아니라 Windows CI나 일회용 VM에서 다룹니다.
+- **Windows의 Kiro**: Windows 11이 필요합니다. CLI 3.x의 기본 MSI는 사용자별 `%LOCALAPPDATA%\Kiro-Cli`에 설치합니다. 기존 시스템 전체 설치의 업데이트는 관리자가 처리해야 할 수 있습니다. Windows CI에서 네이티브 설치·업데이트를 실행하며, Windows 10 거부 동작은 오프라인으로 검증합니다.
+- **Linux 배포판 패키지**: apt/dnf/rpm 전용 업데이트 채널은 등록하지 않았습니다. 해당 채널로 설치한 도구는 설치를 담당한 배포판 패키지매니저로 업데이트해야 합니다.
 - **Alpine/musl**: sync-ai-clis 바이너리 자체는 musl에서 동작하지만, 업스트림 설치기 대부분이 아직 musl 빌드를 제공하지 않습니다.
 - **config `[channels]` 오버라이드**는 업데이트 계획에만 적용됩니다. 미설치 도구 설치와 `doctor` 진단은 실제 감지 상태를 그대로 봅니다.
 
@@ -155,7 +160,8 @@ docker/run-matrix.sh       # 실제 설치/업데이트 통합 (일회용 컨테
 - 기여 가이드: [CONTRIBUTING.md](./CONTRIBUTING.md)
 - 보안 정책 + 신뢰 모델: [SECURITY.md](./SECURITY.md)
 - 변경 기록: [CHANGELOG.md](./CHANGELOG.md)
-- CI: 푸시마다 3 OS 테스트, 주간 실채널 통합
+- CI: 3 OS 회귀 테스트, 배포 전 검증, 주간 실채널 통합과 RustSec 의존성 보안 감사
+- 의존성 업데이트: Dependabot이 Rust crate와 GitHub Actions를 매주 확인
 
 ## 기원
 

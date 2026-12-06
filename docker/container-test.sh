@@ -7,17 +7,17 @@ set -eu
 
 TOOLS="${TOOLS:-claude,antigravity}"
 
-echo "--- prep: curl, ca-certificates, bash"
+echo "--- prep: curl, ca-certificates, bash, unzip (Kiro)"
 if command -v apt-get >/dev/null 2>&1; then
   apt-get update -qq
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl ca-certificates bash >/dev/null
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl ca-certificates bash unzip >/dev/null
 elif command -v dnf >/dev/null 2>&1; then
   # --allowerasing: rocky/alma ship curl-minimal which conflicts with curl
-  dnf install -y --allowerasing curl ca-certificates bash >/dev/null
+  dnf install -y --allowerasing curl ca-certificates bash unzip >/dev/null
 elif command -v pacman >/dev/null 2>&1; then
-  pacman -Sy --noconfirm curl ca-certificates bash >/dev/null
+  pacman -Syu --noconfirm curl ca-certificates bash unzip >/dev/null
 elif command -v apk >/dev/null 2>&1; then
-  apk add --no-cache curl ca-certificates bash libgcc >/dev/null
+  apk add --no-cache curl ca-certificates bash unzip libgcc >/dev/null
 else
   echo "no known package manager in this image" >&2
   exit 2
