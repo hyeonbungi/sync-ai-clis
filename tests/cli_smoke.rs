@@ -8,6 +8,8 @@ fn bin() -> Command {
     // Smoke tests must not depend on the developer's config or installed
     // tools, whose --version probes can run slowly or access the network.
     let sandbox = std::env::temp_dir().join(format!("sync-smoke-empty-{}", std::process::id()));
+    // Windows known-folder APIs require the redirected directory to exist.
+    std::fs::create_dir_all(&sandbox).unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_sync-ai-clis"));
     for name in [
         "HOME",
