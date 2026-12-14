@@ -9,5 +9,8 @@ updates:
         patterns: ['*']
   - package-ecosystem: github-actions
     directory: /
+    # dist checks this generated workflow against its own template on every release.
+    exclude-paths:
+      - ".github/workflows/release.yml"
     schedule:
       interval: weekly
