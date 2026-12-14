@@ -2,6 +2,16 @@
 
 All notable changes to `sync-ai-clis` are tracked here.
 
+## 0.5.1 - 2026-12-14
+
+### Security
+
+- Require serde_json 1.0.157 or newer to address [RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649.html) and [RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650.html). The lockfile and the published crate both use the patched dependency range.
+
+### Maintenance
+
+- Updated dirs and serde, plus the GitHub Actions used for checkout, Node.js, crates.io authentication, QEMU and WinGet. The generated release workflow stays in sync with dist.
+
 ## 0.5.0 - 2026-12-07
 
 ### Changed

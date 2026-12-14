@@ -12,7 +12,7 @@
 | 저작자 | 김현우 <tech@indiedrive.co.kr> |
 | 배포 채널 | GitHub Releases · Homebrew tap · npm · crates.io · WinGet · Scoop · ghcr |
 | 작성일 | 2026-06-10 |
-| 유지보수 반영 | 2026-12-07, v0.5.0 |
+| 유지보수 반영 | 2026-12-14, v0.5.1 |
 
 ---
 

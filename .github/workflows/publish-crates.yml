@@ -34,7 +34,7 @@ jobs:
     timeout-minutes: 15
     steps:
       # push(tag) checks out the tag itself; dispatch checks out main.
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - name: Validate release tag
         if: github.event_name == 'push'
@@ -43,7 +43,7 @@ jobs:
         run: |
           version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
           test "$RELEASE_TAG" = "v$version"
-      # SHA-pinned (= v1.0.4): exchanges the workflow OIDC token for a
+      # SHA-pinned (= v1.0.6): exchanges the workflow OIDC token for a
       # short-lived crates.io publish token.
       - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9
         id: auth
