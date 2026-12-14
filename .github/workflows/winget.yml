@@ -58,7 +58,7 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
       # SHA-pinned (= v2): this third-party action receives a PAT that can
       # write to all public repos, so a mutable tag is not acceptable.
-      - uses: vedantmgoyal9/winget-releaser@4ffc7888bffd451b357355dc214d43bb9f23917e
+      - uses: vedantmgoyal9/winget-releaser@b7370d4d152efdce803a26cc6ca9eee58cb2ad54
         with:
           identifier: hyeonbungi.sync-ai-clis
           release-tag: ${{ steps.tag.outputs.tag }}
